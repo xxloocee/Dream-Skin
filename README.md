@@ -17,7 +17,7 @@
   <a href="#交流与支持">交流支持</a>
 </p>
 
-Dream Skin 是一款跨平台的 AI 桌面客户端外观与主题管理器。支持 Codex、Claude Desktop（Code 页面）及 DSH（DeepSeek Harness），提供图片/视频动态背景、精细透明度调节、社区主题一键应用等功能。
+Dream Skin 是一款跨平台的 AI 桌面客户端外观与主题管理器。支持 Codex、Claude Desktop（Code 页面）、DSH（DeepSeek Harness）及 AntiGravity，提供图片/视频动态背景、精细透明度调节、社区主题一键应用等功能。
 
 ---
 
@@ -42,16 +42,16 @@ Dream Skin 拥有现代化的可视化控制台，内置多套界面风格，支
 
 ## 下载与安装
 
-**最新发布版本：`v3.4.2`** · [前往 GitHub Releases 下载](https://github.com/xxloocee/Dream-Skin/releases)
+**最新发布版本：`v3.4.3`** · [前往 GitHub Releases 下载](https://github.com/xxloocee/Dream-Skin/releases)
 
 | 平台 | 版本类型 | 系统要求 | 安装包文件 |
 | --- | --- | --- | --- |
-| **Windows** | 安装版 (Setup) | Windows 10/11 x64 | `DreamSkin-v3.4.2-windows-x64-setup.exe` |
-| **Windows** | 便携版 (Portable) | Windows 10/11 x64 | `DreamSkin-v3.4.2-windows-x64-portable.zip` |
-| **macOS** | Intel 芯片 | macOS 13+ | `DreamSkin-v3.4.2-macos-x64.dmg` |
-| **macOS** | Apple Silicon | macOS 13+ | `DreamSkin-v3.4.2-macos-arm64.dmg` |
+| **Windows** | 安装版 (Setup) | Windows 10/11 x64 | `DreamSkin-v3.4.3-windows-x64-setup.exe` |
+| **Windows** | 便携版 (Portable) | Windows 10/11 x64 | `DreamSkin-v3.4.3-windows-x64-portable.zip` |
+| **macOS** | Intel 芯片 | macOS 13+ | `DreamSkin-v3.4.3-macos-x64.dmg` |
+| **macOS** | Apple Silicon | macOS 13+ | `DreamSkin-v3.4.3-macos-arm64.dmg` |
 
-- **先安装目标客户端**：运行前请确保已安装 Codex、Claude Desktop 或 DSH。
+- **先安装目标客户端**：运行前请确保已安装所选的 Codex、Claude Desktop、DSH 或 AntiGravity。
 - **开箱即用**：安装包已内置运行环境，无需额外部署 Node.js。
 - **便携版须知**：请完整解压 zip 压缩包后再运行 `DreamSkin.exe`。
 - **完整性校验**：可在发布页使用 `SHA256SUMS.txt` 核对安装包哈希。
