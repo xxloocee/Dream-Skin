@@ -523,9 +523,15 @@ function prepareClaudePayload(payload) {
   return { ...payload, videoTrack };
 }
 
-export function buildClaudeRendererSource(action, payload = null, target = 'claude') {
+// Adapters declare delivery explicitly. Keep standalone source builders usable
+// with file payloads and the pre-existing AntiGravity calling convention.
+function sourceMediaDelivery(target, source) {
+  return source?.mediaFilePath || source?.mediaInputId || source?.mediaKey || target === 'antigravity' ? 'file' : 'base64';
+}
+
+export function buildClaudeRendererSource(action, payload = null, target = 'claude', mediaDelivery = sourceMediaDelivery(target, payload)) {
   if (!['inspect', 'apply', 'update', 'remove', 'removeStartup', 'ready', 'cancelReady'].includes(action)) throw new Error('Unsupported Claude renderer operation.');
-  const native = target === 'antigravity';
+  const native = mediaDelivery === 'file';
   return `(${claudeRendererOperation.toString()})(${JSON.stringify(action)},${JSON.stringify(native ? payload : prepareClaudePayload(payload))},${claudeBackgroundLayout.toString()},${native ? loadNativeFileMedia.toString() : loadClaudeMedia.toString()},${native ? 'null' : loadClaudeVideo.toString()},${JSON.stringify(target)})`;
 }
 
@@ -578,8 +584,8 @@ function installClaudeStartupVideo(payload, loadVideo) {
   return { installed: true };
 }
 
-export function buildClaudeStartupVideoSource(video, target = 'claude') {
-  if (target === 'antigravity') return {
+export function buildClaudeStartupVideoSource(video, target = 'claude', mediaDelivery = sourceMediaDelivery(target, video)) {
+  if (mediaDelivery === 'file') return {
     source: buildClaudeStartupSource(`(${installStartupVideo.toString()})()`, target),
     mediaFilePath: video.mediaFilePath,
   };
@@ -610,10 +616,11 @@ export function buildClaudeStartupSource(source, target = 'claude') {
 
 // Lives in Claude's main process so closing the manager transport does not
 // disable a user's selected appearance. All listeners and sources are owned.
-export function installClaudeMainController(electron, rendererSource, target = 'claude', setFileInput = null) {
+export function installClaudeMainController(electron, rendererSource, target = 'claude', setFileInput = null, options = { mediaDelivery: target === 'antigravity' ? 'file' : 'base64' }) {
   const namespace = target === 'antigravity' ? 'Antigravity' : target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
   const key = `__dreamskin${namespace}ControllerV1`;
   const dispatchKey = `__dreamskin${namespace}DispatchV1`;
+  const native = options.mediaDelivery === 'file';
   if (globalThis[key]) return globalThis[key];
   const records = new Map();
   let desired = null, startupSource = null, epoch = 0, disposed = false, commanding = false;
@@ -645,12 +652,12 @@ export function installClaudeMainController(electron, rendererSource, target = '
     return useFile();
   };
   const applyPage = async (page, payload, stillCurrent) => {
-    if (target !== 'antigravity') return page.executeJavaScript(rendererSource('apply', payload));
+    if (!native) return page.executeJavaScript(rendererSource('apply', payload));
     const { mediaFilePath, ...mediaPayload } = payload;
     mediaPayload.mediaKey = mediaFilePath;
     const updated = await page.executeJavaScript(rendererSource('update', mediaPayload));
     if (updated.renderer !== 'media-required' || !stillCurrent()) return updated;
-    const mediaInputId = `dreamskin-antigravity-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const mediaInputId = `dreamskin-media-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       return await withMediaFile(page, mediaFilePath, `(()=>{
         const input=document.createElement('input');input.type='file';input.hidden=true;
@@ -670,7 +677,7 @@ export function installClaudeMainController(electron, rendererSource, target = '
     record.startupError = null;
     const source = startupSource;
     try {
-      if (target === 'antigravity' && typeof source === 'object') {
+      if (native && typeof source === 'object') {
         const startupKey = JSON.stringify(`__dreamskin${namespace}StartupV1`);
         const instanceId = JSON.stringify(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
         const owned = `window[${startupKey}]?.instanceId===${instanceId}`;
@@ -727,10 +734,10 @@ export function installClaudeMainController(electron, rendererSource, target = '
     };
     const navigated = () => { void run(record); };
     const destroyed = () => { records.delete(page); };
-    // AntiGravity keeps this background across same-document routes; replaying
-    // its full video payload here stalls ordinary interface interactions.
+    // File backgrounds survive same-document routes. Reuse the existing media
+    // instead of rebuilding its player during ordinary interface interactions.
     record.listeners = [['did-start-navigation', changed], ['dom-ready', navigated], ['did-finish-load', navigated],
-      ...(target === 'antigravity' ? [] : [['did-navigate-in-page', navigated]]), ['destroyed', destroyed]];
+      ...(native ? [] : [['did-navigate-in-page', navigated]]), ['destroyed', destroyed]];
     for (const [event, listener] of record.listeners) page.on(event, listener);
     records.set(page, record);
   };
@@ -738,7 +745,8 @@ export function installClaudeMainController(electron, rendererSource, target = '
   electron.app.on('web-contents-created', created);
   for (const page of electron.webContents.getAllWebContents()) attach(page, true);
   const controller = {
-    controllerVersion: target === 'antigravity' ? 6 : 2,
+    controllerVersion: native ? 7 : 2,
+    mediaDelivery: options.mediaDelivery,
     rendererSourceKey: rendererSource.toString(),
     configuredStartupSource: null,
     async command(action, payload, source = null, shouldPlayStartup = false) {
@@ -815,8 +823,8 @@ export function installClaudeMainController(electron, rendererSource, target = '
   return controller;
 }
 
-export function buildClaudeMainSource(action, payload = null, startupSource = null, target = 'claude', playStartup = false) {
-  const native = target === 'antigravity';
+export function buildClaudeMainSource(action, payload = null, startupSource = null, target = 'claude', playStartup = false, mediaDelivery = sourceMediaDelivery(target, payload ?? startupSource)) {
+  const native = mediaDelivery === 'file';
   if (!native) payload = prepareClaudePayload(payload);
   const namespace = target === 'antigravity' ? 'Antigravity' : target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
   const controllerKey = JSON.stringify(`__dreamskin${namespace}ControllerV1`);
@@ -834,9 +842,11 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     const rendererSource=${factory};
     let controller=globalThis[${controllerKey}];
     ${action === 'apply' || native && action === 'configureStartup' ? `let savedStartupSource, migrationStartupError=null, controllerMigrated=false;
-    if(controller&&(controller.controllerVersion!==${native ? 6 : 2}||controller.rendererSourceKey!==rendererSource.toString())){
+    if(controller&&(controller.controllerVersion!==${native ? 7 : 2}||controller.rendererSourceKey!==rendererSource.toString())){
       const previous=controller;
-      savedStartupSource=${native ? 'previous.controllerVersion>=5 ? previous.configuredStartupSource??null : null' : 'previous.configuredStartupSource??null'};
+      // Legacy DSH startup strings embed base64 video. Reconfigure those from
+      // the saved selection rather than carrying them into the file controller.
+      savedStartupSource=${native ? `(previous.mediaDelivery==='file'||(${JSON.stringify(target === 'antigravity')}&&previous.controllerVersion>=5)) ? previous.configuredStartupSource??null : null` : 'previous.configuredStartupSource??null'};
       const removed=await previous.command('remove',null);
       if(removed.cancelled)return removed;
       const active=globalThis[${controllerKey}];
@@ -844,7 +854,7 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
       if(active===previous)delete globalThis[${controllerKey}];
       controller=null;controllerMigrated=true;
     }` : ''}
-    ${action === 'inspect' || action === 'remove' ? '' : `controller??=(${installClaudeMainController.toString()})(electron,rendererSource,${JSON.stringify(target)},${native ? setMediaFileInput.toString() : 'null'});`}
+    ${action === 'inspect' || action === 'remove' ? '' : `controller??=(${installClaudeMainController.toString()})(electron,rendererSource,${JSON.stringify(target)},${native ? setMediaFileInput.toString() : 'null'},${JSON.stringify({ mediaDelivery })});`}
     ${action === 'apply' ? `if(savedStartupSource!==undefined){
       const configuring=controller.command('configureStartup',null,savedStartupSource);
       const dispatch=globalThis[${dispatchKey}];

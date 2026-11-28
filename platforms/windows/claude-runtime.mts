@@ -11,11 +11,12 @@ type Application = { pid: number; executable: string; startTime?: string; listen
 type Payload = Parameters<ClaudeRuntimePort["apply"]>[0];
 type StartupPayload = Parameters<ClaudeRuntimePort["configureStartup"]>[0];
 type Target = "claude" | "dsh" | "dsh-next" | "antigravity";
+type MediaDelivery = "file" | "base64";
 type StartupSource = string | { source: string; mediaFilePath: string } | null;
 type RendererModule = {
-  buildClaudeMainSource(action: string, payload?: Payload | null, startupSource?: StartupSource, target?: Target, playStartup?: boolean): string;
+  buildClaudeMainSource(action: string, payload?: Payload | null, startupSource?: StartupSource, target?: Target, playStartup?: boolean, mediaDelivery?: MediaDelivery): string;
   buildClaudeStartupSource(source: string, target?: Target): string;
-  buildClaudeStartupVideoSource(video: NonNullable<StartupPayload["video"]>, target?: Target): Exclude<StartupSource, null>;
+  buildClaudeStartupVideoSource(video: NonNullable<StartupPayload["video"]>, target?: Target, mediaDelivery?: MediaDelivery): Exclude<StartupSource, null>;
 };
 const samePath = (a: string, b: string) => path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
 const unavailable = (code: string, message: string, awaiting = false): ClaudeRuntimeObservation => ({
@@ -42,19 +43,19 @@ ConvertTo-Json -InputObject @($rows) -Depth 5 -Compress
 `;
 
 const targets = {
-  claude: { label: "Claude", prefix: "CLAUDE", inventory: CLAUDE_INVENTORY,
+  claude: { label: "Claude", prefix: "CLAUDE", inventory: CLAUDE_INVENTORY, mediaDelivery: "base64" as const,
     notRunning: "Start the registered Claude Desktop application and open its Code page.",
     debuggerRequired: "In Claude, enable Developer → Enable Main Process Debugger manually, then retry.",
     pageRequired: "Open the Code page in Claude Desktop with its main area and sidebar visible, without embedded frames." },
-  dsh: { label: "DSH rc", prefix: "DSH", inventory: "",
+  dsh: { label: "DSH rc", prefix: "DSH", inventory: "", mediaDelivery: "file" as const,
     notRunning: "Apply a skin to start DSH rc with its main process debugger.",
     debuggerRequired: "Apply a skin to restart DSH rc with its main process debugger.",
     pageRequired: "Open the main DSH rc application page (dsh-app://app/)." },
-  "dsh-next": { label: "DSH Next", prefix: "DSH_NEXT", inventory: "",
+  "dsh-next": { label: "DSH Next", prefix: "DSH_NEXT", inventory: "", mediaDelivery: "file" as const,
     notRunning: "Apply a skin to start DSH Next with its main process debugger.",
     debuggerRequired: "Apply a skin to restart DSH Next with its main process debugger.",
     pageRequired: "Open the main DSH Next application page (dsh-app://app/)." },
-  antigravity: { label: "AntiGravity", prefix: "ANTIGRAVITY", inventory: "",
+  antigravity: { label: "AntiGravity", prefix: "ANTIGRAVITY", inventory: "", mediaDelivery: "file" as const,
     notRunning: "Apply a skin to start AntiGravity.",
     debuggerRequired: "Apply a skin to restart AntiGravity with its main process debugger.",
     pageRequired: "Open the main AntiGravity application window." },
@@ -236,6 +237,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
   protected application: Application | null = null;
   private connecting: Promise<ClaudeRuntimeObservation | null> | null = null;
   constructor(protected readonly root: string, private readonly target: Target) { this.config = targets[target]; }
+  get mediaDelivery(): MediaDelivery { return this.config.mediaDelivery; }
 
   protected connect(): Promise<ClaudeRuntimeObservation | null> {
     if (this.connecting) return this.connecting;
@@ -296,7 +298,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
     }
     const session = this.session!;
     this.rendererModule ??= import(pathToFileURL(path.join(this.root, "windows", "scripts", "claude-renderer.mjs")).href) as Promise<RendererModule>;
-    const expression = (await this.rendererModule).buildClaudeMainSource(action, payload ?? null, startupSource, this.target, this.target !== "claude" && playStartup);
+    const expression = (await this.rendererModule).buildClaudeMainSource(action, payload ?? null, startupSource, this.target, this.target !== "claude" && playStartup, this.mediaDelivery);
     let result: { supported?: boolean; cancelled?: boolean; controllerMigrated?: boolean; results?: { renderer?: string; revision?: string; nativeAppearance?: "light" | "dark"; failed?: boolean; error?: string | null; startupError?: string | null }[] };
     try { result = await session.evaluate(expression) as typeof result; }
     catch (error) { if (error instanceof ContractError) throw error; throw new ContractError("RUNTIME_UNAVAILABLE", `${this.config.label} runtime could not complete the request.`, true); }
@@ -366,7 +368,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
       const animationRoot = path.join(this.root, "windows", "assets", "startup-animation");
       this.rendererModule ??= import(pathToFileURL(path.join(this.root, "windows", "scripts", "claude-renderer.mjs")).href) as Promise<RendererModule>;
       if (payload.video) {
-        source = (await this.rendererModule).buildClaudeStartupVideoSource(payload.video, this.target);
+        source = (await this.rendererModule).buildClaudeStartupVideoSource(payload.video, this.target, this.mediaDelivery);
       } else {
         const builder = await import(pathToFileURL(path.join(animationRoot, "extension", "payload.mjs")).href) as { buildInjection(root: string, options: { wallpaperEnabled: boolean; customizationEnabled: boolean }): Promise<string> };
         const injection = await builder.buildInjection(animationRoot, { wallpaperEnabled: false, customizationEnabled: false });

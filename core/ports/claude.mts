@@ -14,6 +14,9 @@ export interface ClaudeStartupPayload { enabled: boolean; video: ({ mimeType: "v
 // The adapter owns only its target connection and renderer. Library
 // selection, immutable media copies and operation receipts belong to core.
 export interface ClaudeRuntimePort {
+  // Adapters opt into file handoff; existing byte-based runtimes keep their
+  // delivery policy without coupling the shared service to application names.
+  readonly mediaDelivery?: "base64" | "file";
   inspect(): Promise<ClaudeRuntimeObservation>;
   // Returns true when this preparation launched or restarted the target.
   prepareApply?(): Promise<boolean>;

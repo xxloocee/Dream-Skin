@@ -156,7 +156,7 @@ export class AppearanceService<T extends AppearanceTarget> {
     return metadata;
   }
   private mediaFilePath(mediaDigest: string, mimeType: string): string {
-    return path.join(this.directory, "media", mediaDigest + (this.target === "antigravity" ? extensions[mimeType]! : ""));
+    return path.join(this.directory, "media", mediaDigest + (this.runtime?.mediaDelivery === "file" ? extensions[mimeType]! : ""));
   }
   private async saveMediaSnapshot(bytes: Uint8Array, mediaDigest: string, mimeType: string): Promise<string> {
     const mediaFile = this.mediaFilePath(mediaDigest, mimeType);
@@ -172,12 +172,19 @@ export class AppearanceService<T extends AppearanceTarget> {
   }
   private async payload(active: ActiveCopy): Promise<Parameters<AppearanceRuntimePort["apply"]>[0]> {
     const mediaFile = this.mediaFilePath(active.mediaDigest, active.mimeType);
-    const bytes = await fileBytes(mediaFile, this.directory, MAX_MEDIA_BYTES);
+    const fileDelivery = this.runtime?.mediaDelivery === "file";
+    // DSH previously kept extensionless snapshots. Preserve those copies and
+    // materialize the named file only after the existing integrity checks.
+    const storedBytes = fileDelivery
+      ? await optionalBytes(mediaFile, this.directory, MAX_MEDIA_BYTES)
+      : await fileBytes(mediaFile, this.directory, MAX_MEDIA_BYTES);
+    const bytes = storedBytes ?? await fileBytes(path.join(this.directory, "media", active.mediaDigest), this.directory, MAX_MEDIA_BYTES);
     if (sha256([bytes]) !== active.mediaDigest) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot changed.`);
     const metadata = await this.metadata(bytes, extensions[active.mimeType]!);
     if (metadata.mimeType !== active.mimeType || metadata.mediaKind !== active.mediaKind) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot type changed.`);
+    if (fileDelivery && !storedBytes) await this.saveMediaSnapshot(bytes, active.mediaDigest, active.mimeType);
     return { revision: active.revision, mimeType: active.mimeType, mediaKind: active.mediaKind,
-      ...this.mediaSource(bytes, this.target === "antigravity" ? mediaFile : undefined), parameters: active.parameters };
+      ...this.mediaSource(bytes, fileDelivery ? mediaFile : undefined), parameters: active.parameters };
   }
   startupSettings(): Promise<StartupAnimationSettings> { return startupAnimationSettings(this.directory); }
   private async startupVideo(theme: ThemeRef, expectedRevision?: string): Promise<{ video: NonNullable<AppearanceStartupPayload["video"]>; name: string }> {
@@ -186,7 +193,7 @@ export class AppearanceService<T extends AppearanceTarget> {
       if (expectedRevision !== undefined && content.details.revision !== expectedRevision) throw new ContractError("THEME_CHANGED", `Refresh the theme before selecting its ${this.label} startup video.`);
       const metadata = await this.metadata(content.media, path.extname(local.mediaPath).toLowerCase());
       if (metadata.mediaKind !== "video" || metadata.mimeType !== "video/mp4") throw new ContractError("MEDIA_UNSUPPORTED", "Only MP4 video themes can be used as startup animations.");
-      const mediaFile = this.target === "antigravity" ? await this.saveMediaSnapshot(content.media, sha256([content.media]), metadata.mimeType) : undefined;
+      const mediaFile = this.runtime?.mediaDelivery === "file" ? await this.saveMediaSnapshot(content.media, sha256([content.media]), metadata.mimeType) : undefined;
       return { video: { mimeType: "video/mp4" as const, ...this.mediaSource(content.media, mediaFile) }, name: content.details.name };
     });
   }
@@ -303,7 +310,7 @@ export class AppearanceService<T extends AppearanceTarget> {
             revision: digest({ themeRevision: content.details.revision, mediaDigest, parameters }), mediaDigest,
             mimeType: metadata.mimeType, mediaKind: metadata.mediaKind, parameters, paused: false };
           payload = { revision: active.revision, mimeType: active.mimeType, mediaKind: active.mediaKind, parameters,
-            ...this.mediaSource(content.media, this.target === "antigravity" ? mediaFile : undefined) };
+            ...this.mediaSource(content.media, this.runtime?.mediaDelivery === "file" ? mediaFile : undefined) };
         } else if (method === `${this.target}.resume`) {
           active = await this.active();
           if (!active) throw new ContractError("THEME_NOT_FOUND", `Select a ${this.label} background before resuming.`);
