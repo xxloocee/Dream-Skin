@@ -7,9 +7,12 @@ import type { UiMessage } from "./ui-message";
 import { emptyParameters, previewParameters } from "./preview-model";
 
 const identity = (theme: { ref: ThemeRef; revision: string }) => `${theme.ref.source}:${theme.ref.id}:${theme.revision}`;
-export const appearanceParametersOnly = (parameters: Partial<ThemeParameters>): Partial<AppearanceParameters> => {
+export const appearanceParametersOnly = (parameters: Partial<ThemeParameters>, target: AppearanceTarget): Partial<AppearanceParameters> => {
   const result: Partial<AppearanceParameters> = {};
   for (const key of ["appearance", "focusX", "focusY", "positionX", "positionY", "zoom", "positionMode", "framingEnabled", "shellOpacity", "surfaceOpacity", "playbackRate"] as const) {
+    if (Object.hasOwn(parameters, key)) Object.assign(result, { [key]: parameters[key] });
+  }
+  if (target === "antigravity") for (const key of ["bubbleOpacity", "accent"] as const) {
     if (Object.hasOwn(parameters, key)) Object.assign(result, { [key]: parameters[key] });
   }
   return result;
@@ -32,14 +35,14 @@ export function useAppearance(target: AppearanceTarget, client: ManagerClient | 
   const statusEpoch = useRef(0), parameterEpoch = useRef(0), mutating = useRef(false);
   const statusJob = useRef<Promise<void> | null>(null);
   const themeKey = details ? identity(details) : null;
-  const currentThemeKey = useRef(themeKey);
-  currentThemeKey.current = themeKey;
+  const currentThemeKey = useRef(details ? `${details.ref.source}:${details.ref.id}` : null);
+  currentThemeKey.current = details ? `${details.ref.source}:${details.ref.id}` : null;
   const parametersReady = !!details && saved?.ref.source === details.ref.source && saved.ref.id === details.ref.id;
   const theme = useMemo(() => {
     if (!details || !parametersReady) return null;
-    const storedParameters = { ...emptyParameters, ...saved!.parameters, accent: null, safeArea: null, taskMode: "full" as const };
+    const storedParameters = { ...emptyParameters, ...saved!.parameters, ...(target === "antigravity" ? {} : { accent: null }), safeArea: null, taskMode: "full" as const };
     return { ...details, storedParameters, previewParameters: previewParameters(storedParameters) };
-  }, [details, parametersReady, saved]);
+  }, [details, parametersReady, saved, target]);
 
   const refresh = useCallback(async () => {
     if (!client || !statusSupported || mutating.current) return;
@@ -119,7 +122,7 @@ export function useAppearance(target: AppearanceTarget, client: ManagerClient | 
     try {
       sessionStorage.setItem(storageKey, id); setOperation(null); setOperationId(null); submitted = true;
       const value = method === `${target}.apply` && selectedTheme
-        ? await client.call(`${target}.apply`, { operationId: id, theme: selectedTheme.ref, expectedRevision: selectedTheme.revision, ...(selectedTheme.storedParameters ? { parameters: appearanceParametersOnly(selectedTheme.storedParameters) } : {}) })
+        ? await client.call(`${target}.apply`, { operationId: id, theme: selectedTheme.ref, expectedRevision: selectedTheme.revision, ...(selectedTheme.storedParameters ? { parameters: appearanceParametersOnly(selectedTheme.storedParameters, target) } : {}) })
         : method === `${target}.apply` ? null : await client.call(method, { operationId: id });
       if (!value) throw new UiMessageError(uiMessage("选择主题"));
       setOperation(value); setSnapshot(value.snapshot); setStatusError("");
@@ -144,11 +147,11 @@ export function useAppearance(target: AppearanceTarget, client: ManagerClient | 
   const saveForTheme = async (selectedTheme: { ref: ThemeRef; revision: string }, parameters: Partial<ThemeParameters>) => {
     if (!client || !hello?.capabilities.methods.includes(`${target}.parameters.update`)) throw new UiMessageError(uiMessage("当前管理器尚不支持此功能。"));
     if (mutating.current) throw new UiMessageError(uiMessage("请等待当前操作结束。"));
-    const selected = !!details && identity(details) === identity(selectedTheme);
+    const selectedKey = `${selectedTheme.ref.source}:${selectedTheme.ref.id}`;
     statusEpoch.current++; mutating.current = true; setSaving(true);
     try {
-      const value = await client.call(`${target}.parameters.update`, { theme: selectedTheme.ref, expectedRevision: selectedTheme.revision, parameters: appearanceParametersOnly(parameters) });
-      if (selected && currentThemeKey.current === identity(selectedTheme)) { parameterEpoch.current++; setSaved({ ref: selectedTheme.ref, parameters: value.parameters }); setParametersError(""); }
+      const value = await client.call(`${target}.parameters.update`, { theme: selectedTheme.ref, expectedRevision: selectedTheme.revision, parameters: appearanceParametersOnly(parameters, target) });
+      if (currentThemeKey.current === selectedKey) { parameterEpoch.current++; setSaved({ ref: selectedTheme.ref, parameters: value.parameters }); setParametersError(""); }
       if (value.snapshot) { setSnapshot(value.snapshot); setStatusError(""); }
       if (value.refreshError) {
         const notice = joinMessages([uiMessage(`${applicationNames[target]} 参数已保存，当前显示更新失败。`), diagnosticMessage(value.refreshError)], " ");

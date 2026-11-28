@@ -34,7 +34,7 @@ import type { MaintenancePort } from "./maintenance.mjs";
 import { STARTUP_METHODS } from "../contracts/manager.mjs";
 import { startupAnimationSettings, saveStartupAnimationSettings } from "./startup-animation.mjs";
 import { communityCompatibility, communityOrigin } from "./community-origin.mjs";
-import { CLAUDE_METHODS, DSH_METHODS, DSH_NEXT_METHODS } from "../contracts/manager.mjs";
+import { CLAUDE_METHODS, DSH_METHODS, DSH_NEXT_METHODS, ANTIGRAVITY_METHODS } from "../contracts/manager.mjs";
 import { AppearanceService } from "./claude-service.mjs";
 import type { AppearanceMediaInspector, AppearanceRuntimePort } from "./ports/claude.mjs";
 
@@ -52,6 +52,7 @@ export class ManagerService {
   private readonly claude: AppearanceService<"claude"> | undefined;
   private readonly dsh: AppearanceService<"dsh"> | undefined;
   private readonly dshNext: AppearanceService<"dsh-next"> | undefined;
+  private readonly antigravity: AppearanceService<"antigravity"> | undefined;
   private libraryAdmissions = 0;
   private readonly events = new SessionEvents(this.sessionId, () => this.snapshot(), () => !!this.operations?.activeIds.length);
   private closing = false;
@@ -69,12 +70,14 @@ export class ManagerService {
     private readonly sources?: SourceSnapshots, private readonly nativeFiles?: NativeFiles,
     private readonly packages?: PackageSources, private readonly packageValidation?: PackageValidation, private readonly runtimePort?: RuntimePort,
     communityHTTP?: CommunityHTTP, updatePort?: UpdatePort, maintenancePort?: MaintenancePort,
-    private readonly claudeRuntime?: AppearanceRuntimePort, appearanceDefaultTheme?: () => Promise<LocalTheme | null>, appearanceMediaInspector?: AppearanceMediaInspector, private readonly dshRuntime?: AppearanceRuntimePort, private readonly dshNextRuntime?: AppearanceRuntimePort) {
+    private readonly claudeRuntime?: AppearanceRuntimePort, appearanceDefaultTheme?: () => Promise<LocalTheme | null>, appearanceMediaInspector?: AppearanceMediaInspector, private readonly dshRuntime?: AppearanceRuntimePort, private readonly dshNextRuntime?: AppearanceRuntimePort, private readonly antigravityRuntime?: AppearanceRuntimePort) {
     if (stateRoot) this.claude = new AppearanceService("claude", stateRoot, this.sessionId, theme => this.find(theme), claudeRuntime,
       () => this.libraryAdmissions > 0 || !!this.operations?.libraryBusy, appearanceDefaultTheme, appearanceMediaInspector);
     if (stateRoot) this.dsh = new AppearanceService("dsh", stateRoot, this.sessionId, theme => this.find(theme), dshRuntime,
       () => this.libraryAdmissions > 0 || !!this.operations?.libraryBusy, appearanceDefaultTheme, appearanceMediaInspector);
     if (stateRoot) this.dshNext = new AppearanceService("dsh-next", stateRoot, this.sessionId, theme => this.find(theme), dshNextRuntime,
+      () => this.libraryAdmissions > 0 || !!this.operations?.libraryBusy, appearanceDefaultTheme, appearanceMediaInspector);
+    if (stateRoot) this.antigravity = new AppearanceService("antigravity", stateRoot, this.sessionId, theme => this.find(theme), antigravityRuntime,
       () => this.libraryAdmissions > 0 || !!this.operations?.libraryBusy, appearanceDefaultTheme, appearanceMediaInspector);
     if (applyPort && stateRoot) this.operations = new Operations(this.sessionId, new OperationStore(stateRoot), applyPort, () => this.snapshot(), async (theme, revision) => {
       if ((await themeDetails(await this.find(theme))).revision !== revision) {
@@ -117,7 +120,7 @@ export class ManagerService {
       writer = operation.method === "themes.delete" || operation.method === "library.recover";
     }
     if (!writer) return this.executeRequest(request);
-    if (this.claude?.capturing || this.dsh?.capturing || this.dshNext?.capturing) throw new ContractError("BUSY", "An application background snapshot is being captured.", true);
+    if (this.claude?.capturing || this.dsh?.capturing || this.dshNext?.capturing || this.antigravity?.capturing) throw new ContractError("BUSY", "An application background snapshot is being captured.", true);
     // Reserve before asynchronous library preflight; libraryBusy takes over
     // once Operations queues its writer. Awaiting confirmation holds no source.
     this.libraryAdmissions++;
@@ -191,6 +194,27 @@ export class ManagerService {
       case "dsh-next.apply": case "dsh-next.pause": case "dsh-next.resume": case "dsh-next.reset": case "dsh-next.restore":
         if (!this.dshNext) throw new ContractError("METHOD_UNSUPPORTED", "DSH Next controls are unavailable.");
         return this.dshNext.command(request.method, request.params);
+      case "antigravity.status":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity status is unavailable.");
+        return this.antigravity.status();
+      case "antigravity.parameters.get":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity parameters are unavailable.");
+        return this.antigravity.parameters(request.params.theme);
+      case "antigravity.parameters.update":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity parameters are unavailable.");
+        return this.antigravity.updateParameters(request.params);
+      case "antigravity.startup.get":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity startup settings are unavailable.");
+        return this.antigravity.startupSettings();
+      case "antigravity.startup.update":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity startup settings are unavailable.");
+        return this.antigravity.updateStartup(request.params);
+      case "antigravity.operations.get":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity operations are unavailable.");
+        return this.antigravity.get(request.params.operationId);
+      case "antigravity.apply": case "antigravity.pause": case "antigravity.resume": case "antigravity.reset": case "antigravity.restore":
+        if (!this.antigravity) throw new ContractError("METHOD_UNSUPPORTED", "AntiGravity controls are unavailable.");
+        return this.antigravity.command(request.method, request.params);
       case "startup.get":
         if (!this.stateRoot) throw new ContractError("METHOD_UNSUPPORTED", "Startup animation settings are unavailable.");
         return startupAnimationSettings(this.stateRoot);
@@ -366,6 +390,7 @@ export class ManagerService {
         ...(this.claudeRuntime ? CLAUDE_METHODS : this.claude ? ["claude.status" as const] : []),
         ...(this.dshRuntime ? DSH_METHODS : this.dsh ? ["dsh.status" as const] : []),
         ...(this.dshNextRuntime ? DSH_NEXT_METHODS : this.dshNext ? ["dsh-next.status" as const] : []),
+        ...(this.antigravityRuntime ? ANTIGRAVITY_METHODS : this.antigravity ? ["antigravity.status" as const] : []),
         ...(this.operations && this.library ? [...LIBRARY_METHODS, ...RECOVERY_METHODS] : []), ...(this.sources && this.nativeFiles && this.resources && this.operations && this.library ? SOURCE_METHODS : []),
         ...(this.packages && this.packageValidation && this.nativeFiles && this.resources && this.operations && this.library ? PACKAGE_METHODS : []),
         ...(this.community ? COMMUNITY_METHODS : []), ...(this.updates && this.nativeFiles ? UPDATE_METHODS : []),
@@ -428,7 +453,12 @@ export class ManagerService {
       if (!this.packageValidation) throw new ContractError("METHOD_UNSUPPORTED", "Package exporting is unavailable.");
       const request = parseRequest({ ...value, kind: "request", method: "files.exportPackage" });
       if (request.method !== "files.exportPackage") throw new ContractError("INVALID_REQUEST", "Invalid package export request.");
-      return this.nativeFiles.exportPackage(await this.find(request.params.theme), request.params.revision, this.packageValidation);
+      const application = request.params.application;
+      const service = application === "claude" ? this.claude : application === "dsh" ? this.dsh : application === "dsh-next" ? this.dshNext : application === "antigravity" ? this.antigravity : undefined;
+      if (application && !service) throw new ContractError("METHOD_UNSUPPORTED", "Application parameters are unavailable.");
+      const local = await this.find(request.params.theme);
+      const appearance = application && service ? { application, parameters: (await service.parameters(request.params.theme, local)).parameters } : undefined;
+      return this.nativeFiles.exportPackage(local, request.params.revision, this.packageValidation, appearance);
     }
     throw new ContractError("METHOD_UNSUPPORTED", "Unknown native file action.");
   }
@@ -524,7 +554,7 @@ export class ManagerService {
   private async get(ref: MethodMap["themes.get"]["params"]["theme"]): Promise<ThemeDetails> {
     const details = await themeDetails(await this.find(ref));
     const writerBusy = !!this.operations?.activeIds.length || !!this.updates?.busy || !!this.maintenance?.busy;
-    const libraryBusy = writerBusy || !!this.claude?.capturing || !!this.dsh?.capturing || !!this.dshNext?.capturing;
+    const libraryBusy = writerBusy || !!this.claude?.capturing || !!this.dsh?.capturing || !!this.dshNext?.capturing || !!this.antigravity?.capturing;
     details.availability.apply = { allowed: !!this.operations && !writerBusy, reasonCode: !this.operations ? "METHOD_UNSUPPORTED" : writerBusy ? "BUSY" : null };
     // Details outlive the current write. Contention is checked when a new edit
     // is submitted, rather than cached as a persistent editor restriction.
@@ -563,7 +593,7 @@ export class ManagerService {
     this.closing = true;
     return this.closeJob ??= (async () => {
       const events = this.events.close();
-      try { await this.community?.close(); await this.maintenance?.close(); await this.updates?.close(); await this.operations?.close(); await this.claude?.close(); await this.dsh?.close(); await this.dshNext?.close(); }
+      try { await this.community?.close(); await this.maintenance?.close(); await this.updates?.close(); await this.operations?.close(); await this.claude?.close(); await this.dsh?.close(); await this.dshNext?.close(); await this.antigravity?.close(); }
       finally { await events; await this.nativeFiles?.close(); await this.sources?.close(); await this.packages?.close(); }
     })();
   }

@@ -93,8 +93,8 @@ namespace DreamSkin.SharedHost
                             result = await Request(packages ? "packages.register" : "sources.register", new JObject { ["paths"] = new JArray(dialog.FileNames) });
                         }
                     } else {
-                        if (parameters.Count != 2 || !(parameters["theme"] is JObject) || parameters["revision"]?.Type != JTokenType.String) throw new IOException();
                         var packageExport = method == "files.exportPackage";
+                        if (parameters.Count != (packageExport && parameters.Property("application") != null ? 3 : 2) || !(parameters["theme"] is JObject) || parameters["revision"]?.Type != JTokenType.String) throw new IOException();
                         var descriptor = await Request(packageExport ? "packages.export" : "media.original", parameters);
                         var extension = (string)descriptor["extension"];
                         var name = (string)descriptor["fileName"];

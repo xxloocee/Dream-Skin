@@ -4,14 +4,16 @@ import codexIcon from "./assets/codex.png";
 import claudeIcon from "./assets/claude.png";
 import dshIcon from "./assets/dsh.png";
 import dshNextIcon from "./assets/dsh-next.png";
+import antigravityIcon from "./assets/antigravity.png";
 import { ZapIcon } from "./Icons";
 
-export type ApplicationTarget = "codex" | "claude" | "dsh" | "dsh-next";
+export type ApplicationTarget = "codex" | "claude" | "dsh" | "dsh-next" | "antigravity";
 export const applicationNames: Record<ApplicationTarget, string> = {
   codex: "Codex",
   claude: "Claude",
   dsh: "DSH rc",
   "dsh-next": "DSH Next",
+  antigravity: "AntiGravity",
 };
 
 function ApplicationIcon({ source }: { source: string }) {
@@ -51,7 +53,7 @@ export function ApplicationTargets({
   return (
     <div className="application-targets" role="group" aria-label={tr("应用目标")}>
       <div className="agent-dock-list">
-        {(["codex", "claude", "dsh", "dsh-next"] as const).map(target => {
+        {(["codex", "claude", "dsh", "dsh-next", "antigravity"] as const).map(target => {
           const isSelected = value === target;
           const isApplied = activeStatus?.[target];
           return (
@@ -65,7 +67,7 @@ export function ApplicationTargets({
               title={`${applicationNames[target]}${isApplied ? ` · ${tr("当前应用已启用皮肤")}` : ""}${disabled ? ` · ${tr("请等待当前操作结束。")}` : ""}`}
               onClick={() => onChange(target)}
             >
-              <ApplicationIcon source={target === "codex" ? codexIcon : target === "claude" ? claudeIcon : target === "dsh" ? dshIcon : dshNextIcon} />
+              <ApplicationIcon source={target === "codex" ? codexIcon : target === "claude" ? claudeIcon : target === "dsh" ? dshIcon : target === "dsh-next" ? dshNextIcon : antigravityIcon} />
               {target === "dsh" && <span className="application-variant" aria-hidden="true">rc</span>}
               {isApplied && <span className="agent-active-dot" aria-hidden="true" />}
             </button>

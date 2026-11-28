@@ -96,7 +96,8 @@ final class NativeFiles {
                 guard panel.urls.count <= 32 else { reply(id, failure: error("INVALID_REQUEST", "Select at most 32 source files.")); return true }
                 try request(packages ? "packages.register" : "sources.register", ["paths": panel.urls.map { $0.path }]) { [weak self] response in self?.finishSelection(id, response) }
             } else {
-                guard Set(parameters.keys) == Set(["theme", "revision"]), parameters["theme"] is [String: Any], parameters["revision"] is String else { throw HostError.invalidMessage }
+                let fields = method == "files.exportPackage" && parameters["application"] != nil ? ["theme", "revision", "application"] : ["theme", "revision"]
+                guard Set(parameters.keys) == Set(fields), parameters["theme"] is [String: Any], parameters["revision"] is String else { throw HostError.invalidMessage }
                 try request(method == "files.exportPackage" ? "packages.export" : "media.original", parameters) { [weak self] response in self?.finishOriginal(id, method, response) }
             }
         } catch { reply(id, failure: self.error("IO_ERROR", "The native file action could not complete.")) }

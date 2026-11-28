@@ -20,9 +20,10 @@ export const STARTUP_METHODS = ["startup.get", "startup.update"] as const;
 export const CLAUDE_METHODS = ["claude.status", "claude.apply", "claude.pause", "claude.resume", "claude.reset", "claude.restore", "claude.operations.get", "claude.parameters.get", "claude.parameters.update", "claude.startup.get", "claude.startup.update"] as const;
 export const DSH_METHODS = ["dsh.status", "dsh.apply", "dsh.pause", "dsh.resume", "dsh.reset", "dsh.restore", "dsh.operations.get", "dsh.parameters.get", "dsh.parameters.update", "dsh.startup.get", "dsh.startup.update"] as const;
 export const DSH_NEXT_METHODS = ["dsh-next.status", "dsh-next.apply", "dsh-next.pause", "dsh-next.resume", "dsh-next.reset", "dsh-next.restore", "dsh-next.operations.get", "dsh-next.parameters.get", "dsh-next.parameters.update", "dsh-next.startup.get", "dsh-next.startup.update"] as const;
+export const ANTIGRAVITY_METHODS = ["antigravity.status", "antigravity.apply", "antigravity.pause", "antigravity.resume", "antigravity.reset", "antigravity.restore", "antigravity.operations.get", "antigravity.parameters.get", "antigravity.parameters.update", "antigravity.startup.get", "antigravity.startup.update"] as const;
 export type RuntimeMethod = typeof RUNTIME_METHODS[number];
 export type RuntimeCommand = { method: RuntimeMethod; params: { operationId: string; expectedRuntimeRevision: string } };
-export type ManagerMethod = ReadMethod | typeof SESSION_METHODS[number] | typeof MEDIA_METHOD | typeof OPERATION_METHODS[number] | ThemeEditMethod | typeof SOURCE_METHODS[number] | typeof PACKAGE_METHODS[number] | typeof COMMUNITY_METHODS[number] | typeof UPDATE_METHODS[number] | typeof DESKTOP_METHODS[number] | typeof MAINTENANCE_METHODS[number] | typeof RECOVERY_METHODS[number] | RuntimeMethod | typeof STARTUP_METHODS[number] | typeof CLAUDE_METHODS[number] | typeof DSH_METHODS[number] | typeof DSH_NEXT_METHODS[number];
+export type ManagerMethod = ReadMethod | typeof SESSION_METHODS[number] | typeof MEDIA_METHOD | typeof OPERATION_METHODS[number] | ThemeEditMethod | typeof SOURCE_METHODS[number] | typeof PACKAGE_METHODS[number] | typeof COMMUNITY_METHODS[number] | typeof UPDATE_METHODS[number] | typeof DESKTOP_METHODS[number] | typeof MAINTENANCE_METHODS[number] | typeof RECOVERY_METHODS[number] | RuntimeMethod | typeof STARTUP_METHODS[number] | typeof CLAUDE_METHODS[number] | typeof DSH_METHODS[number] | typeof DSH_NEXT_METHODS[number] | typeof ANTIGRAVITY_METHODS[number];
 export const ERROR_CODES = [
   "PROTOCOL_UNSUPPORTED", "INVALID_REQUEST", "METHOD_UNSUPPORTED", "BACKEND_UNAVAILABLE",
   "THEME_NOT_FOUND", "THEME_INVALID", "THEME_CHANGED", "CATALOG_CHANGED", "MEDIA_UNSUPPORTED",
@@ -60,12 +61,13 @@ export interface ThemeParameters {
   shellOpacity: number | null;
   accent: string | null;
 }
-export type AppearanceTarget = "claude" | "dsh" | "dsh-next";
-export type AppearanceParameters = Pick<ThemeParameters, "appearance" | "focusX" | "focusY" | "positionX" | "positionY" | "zoom" | "playbackRate" | "positionMode" | "framingEnabled" | "shellOpacity" | "bubbleOpacity" | "surfaceOpacity">;
-export const APPEARANCE_PARAMETER_KEYS = ["appearance", "focusX", "focusY", "positionX", "positionY", "zoom", "playbackRate", "positionMode", "framingEnabled", "shellOpacity", "bubbleOpacity", "surfaceOpacity"] as const;
+export type AppearanceTarget = "claude" | "dsh" | "dsh-next" | "antigravity";
+export type AppearanceParameters = Pick<ThemeParameters, "appearance" | "focusX" | "focusY" | "positionX" | "positionY" | "zoom" | "playbackRate" | "positionMode" | "framingEnabled" | "shellOpacity" | "bubbleOpacity" | "surfaceOpacity" | "accent">;
+export const APPEARANCE_PARAMETER_KEYS = ["appearance", "focusX", "focusY", "positionX", "positionY", "zoom", "playbackRate", "positionMode", "framingEnabled", "shellOpacity", "bubbleOpacity", "surfaceOpacity", "accent"] as const;
 export interface AppearanceSnapshot<T extends AppearanceTarget = AppearanceTarget> {
   target: T; supported: boolean;
   connection: "connected" | "awaiting-debugger" | "unavailable";
+  nativeAppearance?: "light" | "dark";
   theme: ThemeRef | null; themeRevision: string | null; parameters: AppearanceParameters | null;
   paused: boolean; renderer: "applied" | "removed" | "unknown" | "unavailable"; diagnostics: Diagnostic[];
 }
@@ -191,6 +193,7 @@ export interface PackageDetails {
   format: "cdskin" | "official" | "simple"; name: string; storageCategory: string; tags: string[];
   hasCss: boolean; license: string | null; signatureIgnored: boolean; fingerprint: string;
   storedParameters: ThemeParameters; previewParameters: ThemeParameters; compatibility?: CommunityCompatibility;
+  applications?: { antigravity?: Partial<AppearanceParameters> };
 }
 export const CONFIRMATION_KINDS = ["applyRestart", "resumeRestart", "resetRestart", "repairRestart", "restoreAppearance", "upgradeRuntime",
   "deletePreset", "deleteSaved", "recoverReconcile", "recoverImport", "recoverDiscard", "recoverPreset", "recoverSaved"] as const;
@@ -259,6 +262,17 @@ export interface MethodMap {
   "dsh-next.parameters.update": { params: { theme: ThemeRef; expectedRevision: string; parameters: Partial<AppearanceParameters> }; result: { parameters: Partial<AppearanceParameters>; snapshot: AppearanceSnapshot<"dsh-next"> | null; refreshError: ManagerError | null } };
   "dsh-next.startup.get": { params: Record<string, never>; result: StartupAnimationSettings };
   "dsh-next.startup.update": { params: StartupAnimationUpdate; result: StartupAnimationSettings };
+  "antigravity.status": { params: Record<string, never>; result: AppearanceSnapshot<"antigravity"> };
+  "antigravity.apply": { params: { operationId: string; theme: ThemeRef; expectedRevision: string; parameters?: Partial<AppearanceParameters> }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.pause": { params: { operationId: string }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.resume": { params: { operationId: string }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.reset": { params: { operationId: string }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.restore": { params: { operationId: string }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.operations.get": { params: { operationId: string }; result: AppearanceOperation<"antigravity"> };
+  "antigravity.parameters.get": { params: { theme: ThemeRef }; result: { parameters: Partial<AppearanceParameters> } };
+  "antigravity.parameters.update": { params: { theme: ThemeRef; expectedRevision: string; parameters: Partial<AppearanceParameters> }; result: { parameters: Partial<AppearanceParameters>; snapshot: AppearanceSnapshot<"antigravity"> | null; refreshError: ManagerError | null } };
+  "antigravity.startup.get": { params: Record<string, never>; result: StartupAnimationSettings };
+  "antigravity.startup.update": { params: StartupAnimationUpdate; result: StartupAnimationSettings };
   "startup.get": { params: Record<string, never>; result: StartupAnimationSettings };
   "startup.update": { params: StartupAnimationUpdate; result: StartupAnimationSettings };
   "desktop.get": { params: Record<string, never>; result: DesktopInfo };
@@ -314,7 +328,7 @@ export interface MethodMap {
   "packages.preview": { params: { handle: string }; result: MediaResource };
   "packages.release": { params: { handles: string[] }; result: { released: number } };
   "themes.importPackage": { params: ThemePackageCommand["params"]; result: OperationSnapshot };
-  "files.exportPackage": { params: { theme: ThemeRef; revision: string }; result: { cancelled: boolean; saved: boolean } };
+  "files.exportPackage": { params: { theme: ThemeRef; revision: string; application?: AppearanceTarget }; result: { cancelled: boolean; saved: boolean } };
   "themes.delete": { params: ThemeDeleteCommand["params"]; result: OperationSnapshot };
   "library.recovery.list": { params: Record<string, never>; result: RecoveryPage };
   "library.recover": { params: LibraryRecoveryCommand["params"]; result: OperationSnapshot };
@@ -426,28 +440,29 @@ export function parseRequest(value: unknown): ManagerRequest {
   if (value.kind !== "request" || responseId(value) === null || !boundedText(value.method, 80) || !record(value.params)) {
     throw new ContractError("INVALID_REQUEST", "Invalid request envelope.");
   }
-  if (!([...READ_METHODS, ...SESSION_METHODS, MEDIA_METHOD, ...OPERATION_METHODS, ...LIBRARY_METHODS, ...SOURCE_METHODS, ...PACKAGE_METHODS, ...COMMUNITY_METHODS, ...UPDATE_METHODS, ...DESKTOP_METHODS, ...MAINTENANCE_METHODS, ...RECOVERY_METHODS, ...RUNTIME_METHODS, ...STARTUP_METHODS, ...CLAUDE_METHODS, ...DSH_METHODS, ...DSH_NEXT_METHODS] as readonly string[]).includes(value.method)) {
+  if (!([...READ_METHODS, ...SESSION_METHODS, MEDIA_METHOD, ...OPERATION_METHODS, ...LIBRARY_METHODS, ...SOURCE_METHODS, ...PACKAGE_METHODS, ...COMMUNITY_METHODS, ...UPDATE_METHODS, ...DESKTOP_METHODS, ...MAINTENANCE_METHODS, ...RECOVERY_METHODS, ...RUNTIME_METHODS, ...STARTUP_METHODS, ...CLAUDE_METHODS, ...DSH_METHODS, ...DSH_NEXT_METHODS, ...ANTIGRAVITY_METHODS] as readonly string[]).includes(value.method)) {
     throw new ContractError("METHOD_UNSUPPORTED", "This method is not implemented by this backend.");
   }
   const params = value.params;
   switch (value.method) {
-    case "claude.status": case "dsh.status": case "dsh-next.status": fields(params, []); break;
+    case "claude.status": case "dsh.status": case "dsh-next.status": case "antigravity.status": fields(params, []); break;
     case "claude.pause": case "claude.resume": case "claude.reset": case "claude.restore": case "claude.operations.get":
     case "dsh.pause": case "dsh.resume": case "dsh.reset": case "dsh.restore": case "dsh.operations.get":
     case "dsh-next.pause": case "dsh-next.resume": case "dsh-next.reset": case "dsh-next.restore": case "dsh-next.operations.get":
+    case "antigravity.pause": case "antigravity.resume": case "antigravity.reset": case "antigravity.restore": case "antigravity.operations.get":
       fields(params, ["operationId"]);
       if (!validOperationId(params.operationId)) throw new ContractError("INVALID_REQUEST", "Invalid appearance operation identity.");
       break;
-    case "claude.parameters.get": case "dsh.parameters.get": case "dsh-next.parameters.get": fields(params, ["theme"]); parseThemeRef(params.theme); break;
-    case "claude.apply": case "claude.parameters.update": case "dsh.apply": case "dsh.parameters.update": case "dsh-next.apply": case "dsh-next.parameters.update":
-      fields(params, ["theme", "expectedRevision", "parameters", ...((value.method === "claude.apply" || value.method === "dsh.apply" || value.method === "dsh-next.apply") ? ["operationId"] : [])]);
+    case "claude.parameters.get": case "dsh.parameters.get": case "dsh-next.parameters.get": case "antigravity.parameters.get": fields(params, ["theme"]); parseThemeRef(params.theme); break;
+    case "claude.apply": case "claude.parameters.update": case "dsh.apply": case "dsh.parameters.update": case "dsh-next.apply": case "dsh-next.parameters.update": case "antigravity.apply": case "antigravity.parameters.update":
+      fields(params, ["theme", "expectedRevision", "parameters", ...((value.method === "claude.apply" || value.method === "dsh.apply" || value.method === "dsh-next.apply" || value.method === "antigravity.apply") ? ["operationId"] : [])]);
       parseThemeRef(params.theme);
       if (typeof params.expectedRevision !== "string" || !/^[a-f0-9]{64}$/.test(params.expectedRevision) ||
-          ((value.method === "claude.apply" || value.method === "dsh.apply" || value.method === "dsh-next.apply") && !validOperationId(params.operationId))) throw new ContractError("INVALID_REQUEST", "Invalid appearance theme revision or operation identity.");
-      if ((value.method === "claude.parameters.update" || value.method === "dsh.parameters.update" || value.method === "dsh-next.parameters.update") || params.parameters !== undefined) parseAppearanceParameters(params.parameters);
+          ((value.method === "claude.apply" || value.method === "dsh.apply" || value.method === "dsh-next.apply" || value.method === "antigravity.apply") && !validOperationId(params.operationId))) throw new ContractError("INVALID_REQUEST", "Invalid appearance theme revision or operation identity.");
+      if ((value.method === "claude.parameters.update" || value.method === "dsh.parameters.update" || value.method === "dsh-next.parameters.update" || value.method === "antigravity.parameters.update") || params.parameters !== undefined) parseAppearanceParameters(params.parameters);
       break;
-    case "startup.get": case "claude.startup.get": case "dsh.startup.get": case "dsh-next.startup.get": fields(params, []); break;
-    case "startup.update": case "claude.startup.update": case "dsh.startup.update": case "dsh-next.startup.update":
+    case "startup.get": case "claude.startup.get": case "dsh.startup.get": case "dsh-next.startup.get": case "antigravity.startup.get": fields(params, []); break;
+    case "startup.update": case "claude.startup.update": case "dsh.startup.update": case "dsh-next.startup.update": case "antigravity.startup.update":
       fields(params, ["enabled", "theme", "expectedRevision"]);
       if ((!Object.hasOwn(params, "enabled") && !Object.hasOwn(params, "theme")) ||
           (Object.hasOwn(params, "enabled") && typeof params.enabled !== "boolean")) throw new ContractError("INVALID_REQUEST", "Invalid startup animation settings.");
@@ -524,7 +539,8 @@ export function parseRequest(value: unknown): ManagerRequest {
       if (!validOperationId(params.operationId) || typeof params.handle !== "string" || !/^[a-f0-9]{48}$/.test(params.handle)) throw new ContractError("INVALID_REQUEST", "Invalid package import request.");
       break;
     case "files.saveOriginal": case "files.playOriginal": case "files.exportPackage":
-      fields(params, ["theme", "revision"]); parseThemeRef(params.theme);
+      fields(params, ["theme", "revision", ...(value.method === "files.exportPackage" ? ["application"] : [])]); parseThemeRef(params.theme);
+      if (params.application !== undefined && (typeof params.application !== "string" || !["claude", "dsh", "dsh-next", "antigravity"].includes(params.application))) throw new ContractError("INVALID_REQUEST", "Invalid export application.");
       if (typeof params.revision !== "string" || !/^[a-f0-9]{64}$/.test(params.revision)) throw new ContractError("INVALID_REQUEST", "Invalid original media request.");
       break;
     case "desktop.get": case "desktop.intents": case "maintenance.inspect": fields(params, []); break;

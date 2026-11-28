@@ -8,6 +8,7 @@ import type { CSSProperties } from "react";
 import type { MediaResource, ThemeParameters, ThemeSummary } from "../../../contracts/manager.mjs";
 import type { ManagerClient } from "./client";
 import { emptyParameters, previewLayout, previewParameters } from "./preview-model";
+import { usePreviewDark } from "./NativeAppearance";
 import type { PreviewSize } from "./preview-model";
 import { previewKey, prioritizePreview, resolvePreview } from "./preview-resources";
 import type { PreviewTarget } from "./preview-resources";
@@ -18,7 +19,7 @@ export function MediaPreview({ client, target, name, parameters = null, visible,
 }) {
   const tr = useText(), msg = useMessage();
   const container = useRef<HTMLDivElement>(null);
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const systemDark = usePreviewDark(application);
   const [viewport, setViewport] = useState<PreviewSize>({ width: 0, height: 0 });
   const [image, setImage] = useState<PreviewSize>({ width: 0, height: 0 });
   const [resource, setResource] = useState<MediaResource | null>(null), [error, setError] = useState<UiMessage>("");
@@ -48,12 +49,6 @@ export function MediaPreview({ client, target, name, parameters = null, visible,
     const timer = window.setTimeout(() => setRequested(true), 250);
     return () => window.clearTimeout(timer);
   }, [thumbnail, visible, requested, key]);
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const appearance = () => setSystemDark(media.matches);
-    media.addEventListener("change", appearance);
-    return () => media.removeEventListener("change", appearance);
-  }, []);
   useEffect(() => {
     const element = container.current; if (!element || !active) return;
     const measure = () => { const bounds = element.getBoundingClientRect(); setViewport({ width: bounds.width, height: bounds.height }); };
@@ -95,10 +90,10 @@ export function MediaPreview({ client, target, name, parameters = null, visible,
   const params = previewParameters(parameters ?? emptyParameters, {}, systemDark), layout = previewLayout(image, viewport, params);
   const dark = params.appearance === "dark" || params.appearance === "auto" && systemDark;
   const rgb = application !== "codex" ? dark ? "24,24,28" : "248,247,244" : dark ? "24, 28, 34" : "248, 249, 251";
-  const style = { "--preview-surface": `rgba(${rgb},${params.surfaceOpacity})`, "--preview-bubble": `rgba(${rgb},${application !== "codex" ? 0 : params.bubbleOpacity})`,
+  const style = { "--preview-surface": `rgba(${rgb},${params.surfaceOpacity})`, "--preview-bubble": `rgba(${rgb},${application === "codex" || application === "antigravity" ? params.bubbleOpacity : 0})`,
     "--preview-shell": `rgba(${rgb},${params.shellOpacity})`,
     "--preview-claude-sidebar": `rgba(${rgb},${params.surfaceOpacity! * .5})`,
-    "--preview-accent": params.accent ?? (dark ? "#E9CB7B" : "#80602C") } as CSSProperties;
+    "--preview-accent": params.accent ?? (application === "antigravity" ? dark ? "#2F71E3" : "#2F75C3" : dark ? "#E9CB7B" : "#80602C") } as CSSProperties;
   const mode = application !== "codex" ? "full" : params.taskMode === "auto" ? "ambient" : params.taskMode ?? "ambient";
   return <div className={`media-preview preview-application-${application} ${thumbnail ? "thumbnail-preview" : "full-preview"}`}>
     <div ref={container} className={`preview media-canvas ${!thumbnail ? "with-illustration" : ""} ${dark ? "preview-dark" : "preview-light"}`}
@@ -111,7 +106,7 @@ export function MediaPreview({ client, target, name, parameters = null, visible,
           {error && !thumbnail && <button type="button" onClick={() => retry(value => value + 1)}>{tr("重试预览")}</button>}</div>}
       {resource && !error && !thumbnail && <><div className="preview-shell" aria-hidden="true" /><div className="preview-workspace" aria-hidden="true">
         <div className="preview-sidebar">{application !== "codex" && <b>{application === "claude" ? "Claude" : applicationNames[application]}</b>}<span /><span /><span /></div>
-        <div className="preview-conversation">{application === "claude" && <span className="preview-code-label">Code</span>}{(application === "codex" || application === "claude") && <div className="preview-bubble" />}<div className="preview-composer" /></div>
+        <div className="preview-conversation">{application === "claude" && <span className="preview-code-label">Code</span>}{(application === "codex" || application === "claude" || application === "antigravity") && <div className="preview-bubble" />}<div className="preview-composer" /></div>
       </div></>}
     </div>
   </div>;

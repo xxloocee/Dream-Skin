@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { parseThemePatch } from "../../../contracts/manager.mjs";
 import type { ThemeDetails, ThemeParameters, ThemePatch } from "../../../contracts/manager.mjs";
 import { previewParameters } from "./preview-model";
+import { usePreviewDark } from "./NativeAppearance";
 import { ConfirmationDialog } from "./ConfirmationDialog";
 import type { ManagerClient } from "./client";
 import { MediaPreview } from "./MediaPreview";
@@ -89,18 +90,11 @@ export function ThemeEditor({
   visible = true,
 }: Props) {
   const tr = useText(), msg = useMessage();
-  const canEditMetadata = mode === "create" || (application === "codex" && theme.ref.source === "saved");
+  const canEditMetadata = mode === "create" || ((application === "codex" || application === "antigravity") && theme.ref.source === "saved");
   const [activeTab, setActiveTab] = useState<EditorTab>("info");
   const [patch, setPatch] = useState<ThemePatch>({}), [error, setError] = useState<UiMessage>("");
   const [copying, setCopying] = useState(false), [copyName, setCopyName] = useState(theme.name.slice(0, 80));
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const appearance = () => setSystemDark(media.matches);
-    media.addEventListener("change", appearance);
-    return () => media.removeEventListener("change", appearance);
-  }, []);
+  const systemDark = usePreviewDark(application);
 
   const dirty = Object.keys(patch).some(key => key !== "parameters" || Object.keys(patch.parameters ?? {}).length > 0);
   // A save from the quick controls updates the baseline without discarding this editor's changes.
@@ -411,7 +405,7 @@ export function ThemeEditor({
                 {rangeControl("surfaceOpacity")}
               </div>
 
-              {application === "codex" && (
+              {(application === "codex" || application === "antigravity") && (
                 <div className="editor-grid-2col">
                   {rangeControl("bubbleOpacity")}
                 </div>
@@ -428,7 +422,7 @@ export function ThemeEditor({
                   {tr("使用默认值（25%）")}
                 </button>
 
-                {application === "codex" && (
+                {(application === "codex" || application === "antigravity") && (
                   <div className="accent-field-inline">
                     <span>{tr("主题强调色")}</span>
                     <input

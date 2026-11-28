@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { HelloResult, ManagerSnapshot, RuntimeMethod, ThemeDetails, ThemeParameters, ThemeSummary } from "../../../contracts/manager.mjs";
 import type { ManagerClient } from "./client";
 import { MediaPreview } from "./MediaPreview";
+import { usePreviewDark } from "./NativeAppearance";
 import { previewParameters } from "./preview-model";
 import { errorMessage } from "./ui-message";
 import type { UiMessage } from "./ui-message";
@@ -84,14 +85,8 @@ export function ThemeDetailsPanel({
   const [startupRead, setStartupRead] = useState(0);
   const [quickPatch, setQuickPatch] = useState<Partial<ThemeParameters>>({});
   const [quickError, setQuickError] = useState<UiMessage>("");
-  const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
-
-  useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = () => setSystemDark(media.matches);
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, []);
+  const application = targetControls?.application ?? "codex";
+  const systemDark = usePreviewDark(application);
 
   const themeIdentity = theme ? `${theme.ref.source}:${theme.ref.id}:${theme.revision}` : "";
   useEffect(() => {
@@ -99,7 +94,6 @@ export function ThemeDetailsPanel({
     setQuickError("");
   }, [themeIdentity, targetControls?.application]);
 
-  const application = targetControls?.application ?? "codex";
   const selectedTheme = theme ?? selectedPreview;
   const currentTheme = targetControls?.activeTheme ?? activeTheme;
   const shown = selectedTheme ?? currentTheme;
@@ -288,7 +282,7 @@ export function ThemeDetailsPanel({
                 <output className="slider-val-inline">{surfaceVal}%</output>
               </label>
 
-              {application === "codex" && (
+              {(application === "codex" || application === "antigravity") && (
                 <label className="quick-slider-row" title={tr("消息气泡不透明度（用户与助手）")}>
                   <SunIcon className="slider-icon" />
                   <span className="slider-title-inline">{tr("气泡透光")}</span>

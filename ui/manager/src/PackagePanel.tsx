@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import type { HelloResult, OperationSnapshot, PackageDetails, SourceGrant } from "../../../contracts/manager.mjs";
 import { ManagerClient } from "./client";
 import { MediaPreview } from "./MediaPreview";
-import { previewParameters } from "./preview-model";
+import type { ApplicationTarget } from "./ApplicationTarget";
+import { emptyParameters, previewParameters } from "./preview-model";
 import { Select } from "./Select";
 import { importRefused } from "./import-operations";
 
@@ -17,7 +18,7 @@ interface Receipt { name: string; id: string }
 interface ResultRow extends Receipt { operation?: OperationSnapshot; error?: UiMessage }
 const states: Record<OperationSnapshot["state"], string> = { queued: "已排队", running: "正在导入", awaitingConfirmation: "等待确认", succeeded: "已保存", failed: "失败", cancelled: "已取消", indeterminate: "结果待核对" };
 
-function PackagePreview({ client, source, visible }: { client: ManagerClient; source: SourceGrant; visible: boolean }) {
+function PackagePreview({ client, source, visible, application }: { client: ManagerClient; source: SourceGrant; visible: boolean; application: ApplicationTarget }) {
   const tr = useText(), msg = useMessage();
   const [details, setDetails] = useState<PackageDetails | null>(null);
   const [error, setError] = useState<UiMessage>(""), [attempt, retry] = useState(0);
@@ -27,8 +28,11 @@ function PackagePreview({ client, source, visible }: { client: ManagerClient; so
     void client.call("packages.inspect", { handle: source.handle }).then(value => { if (active) setDetails(value); }).catch(error => { if (active) setError(text(error)); });
     return () => { active = false; };
   }, [client, source, attempt, visible]);
+  const parameters = application === "antigravity"
+    ? { ...emptyParameters, ...details?.applications?.antigravity, taskMode: "full" as const, safeArea: null }
+    : details ? previewParameters(details.storedParameters) : null;
   return <div className="import-editor"><MediaPreview client={client} target={{ kind: "package", handle: source.handle }} name={details?.name ?? source.name}
-    parameters={details ? previewParameters(details.storedParameters) : null} visible={visible} mediaKind="unknown" />
+    parameters={parameters} application={application} visible={visible} mediaKind="unknown" />
     <div className="package-preview-details">{error && <p className="error" role="alert">{msg(error)}<button onClick={() => retry(value => value + 1)}>{tr("重新读取包信息")}</button></p>}
       {details && <><h3>{details.name}</h3><p className="muted">{details.format === "cdskin" ? tr("通用 .cdskin") : details.format === "official" ? tr("Mac 官方格式 ZIP") : tr("Mac 简化 ZIP")} · {details.storageCategory} · {details.tags.join(" / ") || tr("无标签")}</p>
         <p className="muted">{details.hasCss ? tr("含 Safe CSS") : tr("无附加 CSS")}{tr("。此处只预览素材；实际背景与样式需应用后核验。")}</p>
@@ -38,9 +42,9 @@ function PackagePreview({ client, source, visible }: { client: ManagerClient; so
     </div></div>;
 }
 
-export function PackagePanel({ client, hello, busy, visible, selectionRequest = 0, onBusy, onOperation, onSaved }: {
+export function PackagePanel({ client, hello, busy, visible, selectionRequest = 0, application = "codex", onBusy, onOperation, onSaved }: {
   client: ManagerClient; hello: HelloResult; busy: boolean; visible: boolean; selectionRequest?: number; onBusy(value: boolean): void;
-  onOperation(value: OperationSnapshot): void; onSaved(): void;
+  application?: ApplicationTarget; onOperation(value: OperationSnapshot): void; onSaved(): void;
 }) {
   const tr = useText(), msg = useMessage();
   const [sources, setSources] = useState<SourceGrant[]>([]), [selected, setSelected] = useState("");
@@ -147,7 +151,7 @@ export function PackagePanel({ client, hello, busy, visible, selectionRequest = 
     {notice && <p className="notice" role="status">{msg(notice)}</p>}
     {!!sources.length && <label className="package-picker">{tr("查看包")} <Select aria-label={tr("查看包")} disabled={busy || running} value={selected}
       onChange={setSelected} options={sources.map(value => ({ value: value.handle, label: value.name }))} /></label>}
-    {source && <PackagePreview key={source.handle} client={client} source={source} visible={visible} />}
+    {source && <PackagePreview key={source.handle} client={client} source={source} application={application} visible={visible} />}
     {!!results.length && <ul className="import-results package-results" aria-label={tr("主题包逐项结果")}>{results.map(row => <li key={row.id}><div className="package-result-copy"><strong>{row.name}</strong> · {row.error ? msg(row.error) : (row.operation ? row.operation.disposition === "duplicate" ? tr("内容与许可相同，返回已有主题") : tr(states[row.operation.state]) : tr("正在查询"))}
       {row.operation?.error && <p className="muted">{msg(diagnosticMessage(row.operation.error))}</p>}{row.operation?.resultTheme && <small>{row.operation.resultTheme.id}</small>}</div>
       <button disabled={running} onClick={() => { void track(row, undefined, false).catch(error => update({ ...row, error: text(error) })); }}>{tr("查询记录")}</button></li>)}</ul>}

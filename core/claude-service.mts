@@ -1,7 +1,7 @@
 import path from "node:path";
 import { ContractError, APPEARANCE_PARAMETER_KEYS, failure, parseAppearanceParameters, parseThemeRef, record, validOperationId } from "../contracts/manager.mjs";
 import type { AppearanceMutationMethod, AppearanceOperation, AppearanceParameters, AppearanceSnapshot, AppearanceTarget, Diagnostic, MethodMap, StartupAnimationSettings, StartupAnimationUpdate, ThemeRef } from "../contracts/manager.mjs";
-import type { AppearanceMediaInspector, AppearanceMediaMetadata, AppearanceRuntimeObservation, AppearanceRuntimePort, AppearanceStartupPayload } from "./ports/claude.mjs";
+import type { AppearanceMediaInspector, AppearanceMediaMetadata, AppearanceMediaSource, AppearanceRuntimeObservation, AppearanceRuntimePort, AppearanceStartupPayload } from "./ports/claude.mjs";
 import type { LocalTheme } from "./ports/platform.mjs";
 import { fileBytes, jsonObject, MAX_MEDIA_BYTES, optionalBytes, sha256 } from "./local-files.mjs";
 import { durableBytes, durableJson, privateDirectory } from "./write-files.mjs";
@@ -42,8 +42,8 @@ export class AppearanceService<T extends AppearanceTarget> {
     private readonly defaultTheme?: () => Promise<LocalTheme | null>, private readonly inspectMedia?: AppearanceMediaInspector) {
     this.directory = path.join(root, target === "claude" ? "claude-desktop" : target);
   }
-  private get label(): string { return this.target === "claude" ? "Claude Desktop" : this.target === "dsh" ? "DSH rc" : "DSH Next"; }
-  private get diagnosticPrefix(): string { return this.target === "claude" ? "CLAUDE" : this.target === "dsh" ? "DSH" : "DSH_NEXT"; }
+  private get label(): string { return this.target === "claude" ? "Claude Desktop" : this.target === "dsh" ? "DSH rc" : this.target === "dsh-next" ? "DSH Next" : "AntiGravity"; }
+  private get diagnosticPrefix(): string { return this.target === "claude" ? "CLAUDE" : this.target === "dsh" ? "DSH" : this.target === "dsh-next" ? "DSH_NEXT" : "ANTIGRAVITY"; }
   get busy(): boolean { return this.locked; }
   get capturing(): boolean { return this.capturingSource; }
   private async capture<R>(action: () => Promise<R>): Promise<R> {
@@ -63,7 +63,7 @@ export class AppearanceService<T extends AppearanceTarget> {
         !Object.hasOwn(extensions, String(value.mimeType)) || typeof value.paused !== "boolean" ||
         (value.mediaKind !== undefined && !["image", "animatedImage", "video"].includes(String(value.mediaKind))) ||
         (value.mediaKind === undefined && !["image/jpeg", "image/png", "image/webp"].includes(String(value.mimeType))) ||
-        !record(value.parameters) || APPEARANCE_PARAMETER_KEYS.some(key => key !== "playbackRate" && !Object.hasOwn(value.parameters as object, key))) throw new ContractError("IO_ERROR", `The ${this.label} active snapshot is invalid.`);
+        !record(value.parameters) || APPEARANCE_PARAMETER_KEYS.some(key => key !== "playbackRate" && key !== "accent" && !Object.hasOwn(value.parameters as object, key))) throw new ContractError("IO_ERROR", `The ${this.label} active snapshot is invalid.`);
     parseThemeRef(value.theme); parseAppearanceParameters(value.parameters);
     return { ...value, mediaKind: value.mediaKind ?? "image", parameters: parameterSubset({ playbackRate: 1, ...value.parameters }) } as unknown as ActiveCopy;
   }
@@ -75,6 +75,7 @@ export class AppearanceService<T extends AppearanceTarget> {
     const mismatch = observed?.renderer === "applied" && (!active || active.paused || observed.revision !== active.revision);
     return { target: this.target, supported: !!this.runtime,
       connection: observed?.connection ?? (this.runtime && this.target === "claude" ? "awaiting-debugger" : "unavailable"),
+      ...(observed?.nativeAppearance ? { nativeAppearance: observed.nativeAppearance } : {}),
       renderer: mismatch ? "unknown" : observed?.renderer ?? (this.runtime ? "unknown" : "unavailable"),
       theme: active?.theme ?? null, themeRevision: active?.themeRevision ?? null,
       parameters: active?.parameters ?? null, paused: active?.paused ?? false, diagnostics: [...this.startupDiagnostics, ...observed?.diagnostics ?? [], ...(mismatch ? [{ code: `${this.diagnosticPrefix}_REVISION_MISMATCH`, message: `The ${this.label} renderer does not match the selected background snapshot.` }] : [])] };
@@ -98,11 +99,16 @@ export class AppearanceService<T extends AppearanceTarget> {
       diagnostics: [...observed.diagnostics, { code: `${this.diagnosticPrefix}_STATUS_CHANGED`, message: `The ${this.label} selection changed during this status probe; refresh its renderer status.` }] });
   }
   private parameterFile(theme: ThemeRef): string { return path.join(this.directory, "parameters", digest(theme) + ".json"); }
-  async parameters(theme: ThemeRef): Promise<{ parameters: Partial<AppearanceParameters> }> {
+  async parameters(theme: ThemeRef, local?: LocalTheme): Promise<{ parameters: Partial<AppearanceParameters> }> {
+    let baseline: Partial<AppearanceParameters> = {};
+    if (this.target === "antigravity") {
+      const applications = (local ?? await this.find(theme)).config.applications;
+      if (record(applications) && applications.antigravity !== undefined) baseline = parseAppearanceParameters(applications.antigravity);
+    }
     const value = await this.read(this.parameterFile(theme));
-    if (!value) return { parameters: {} };
+    if (!value) return { parameters: baseline };
     if (value.schemaVersion !== 1 || canonicalJson(value.theme) !== canonicalJson(theme)) throw new ContractError("IO_ERROR", `The ${this.label} parameter record is invalid.`);
-    return { parameters: parseAppearanceParameters(value.parameters) };
+    return { parameters: mergeParameters(baseline, parseAppearanceParameters(value.parameters)) };
   }
   private exclusive<R>(action: () => Promise<R>): Promise<R> {
     if (this.closing) throw new ContractError("BACKEND_UNAVAILABLE", `The ${this.label} service is closing.`);
@@ -149,13 +155,29 @@ export class AppearanceService<T extends AppearanceTarget> {
     if (!Object.hasOwn(extensions, metadata.mimeType)) throw new ContractError("MEDIA_UNSUPPORTED", `${this.label} supports JPEG, PNG, WebP, GIF, APNG and MP4 media.`);
     return metadata;
   }
+  private mediaFilePath(mediaDigest: string, mimeType: string): string {
+    return path.join(this.directory, "media", mediaDigest + (this.target === "antigravity" ? extensions[mimeType]! : ""));
+  }
+  private async saveMediaSnapshot(bytes: Uint8Array, mediaDigest: string, mimeType: string): Promise<string> {
+    const mediaFile = this.mediaFilePath(mediaDigest, mimeType);
+    await privateDirectory(path.dirname(mediaFile));
+    const existing = await optionalBytes(mediaFile, this.directory, MAX_MEDIA_BYTES);
+    if (existing) { if (sha256([existing]) !== mediaDigest) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot is damaged.`); }
+    else await durableBytes(mediaFile, this.directory, bytes);
+    return mediaFile;
+  }
+  private mediaSource(bytes: Uint8Array, mediaFilePath?: string): AppearanceMediaSource {
+    if (mediaFilePath) return { mediaFilePath };
+    return { mediaBase64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64") };
+  }
   private async payload(active: ActiveCopy): Promise<Parameters<AppearanceRuntimePort["apply"]>[0]> {
-    const bytes = await fileBytes(path.join(this.directory, "media", active.mediaDigest), this.directory, MAX_MEDIA_BYTES);
+    const mediaFile = this.mediaFilePath(active.mediaDigest, active.mimeType);
+    const bytes = await fileBytes(mediaFile, this.directory, MAX_MEDIA_BYTES);
     if (sha256([bytes]) !== active.mediaDigest) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot changed.`);
     const metadata = await this.metadata(bytes, extensions[active.mimeType]!);
     if (metadata.mimeType !== active.mimeType || metadata.mediaKind !== active.mediaKind) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot type changed.`);
     return { revision: active.revision, mimeType: active.mimeType, mediaKind: active.mediaKind,
-      mediaBase64: Buffer.from(bytes).toString("base64"), parameters: active.parameters };
+      ...this.mediaSource(bytes, this.target === "antigravity" ? mediaFile : undefined), parameters: active.parameters };
   }
   startupSettings(): Promise<StartupAnimationSettings> { return startupAnimationSettings(this.directory); }
   private async startupVideo(theme: ThemeRef, expectedRevision?: string): Promise<{ video: NonNullable<AppearanceStartupPayload["video"]>; name: string }> {
@@ -164,10 +186,11 @@ export class AppearanceService<T extends AppearanceTarget> {
       if (expectedRevision !== undefined && content.details.revision !== expectedRevision) throw new ContractError("THEME_CHANGED", `Refresh the theme before selecting its ${this.label} startup video.`);
       const metadata = await this.metadata(content.media, path.extname(local.mediaPath).toLowerCase());
       if (metadata.mediaKind !== "video" || metadata.mimeType !== "video/mp4") throw new ContractError("MEDIA_UNSUPPORTED", "Only MP4 video themes can be used as startup animations.");
-      return { video: { mimeType: "video/mp4" as const, mediaBase64: Buffer.from(content.media).toString("base64") }, name: content.details.name };
+      const mediaFile = this.target === "antigravity" ? await this.saveMediaSnapshot(content.media, sha256([content.media]), metadata.mimeType) : undefined;
+      return { video: { mimeType: "video/mp4" as const, ...this.mediaSource(content.media, mediaFile) }, name: content.details.name };
     });
   }
-  private async configureStartup(settings: StartupAnimationSettings): Promise<void> {
+  private async configureStartup(settings: StartupAnimationSettings): Promise<boolean> {
     let video: AppearanceStartupPayload["video"] = null;
     this.startupDiagnostics = [];
     if (settings.enabled && settings.theme) {
@@ -179,11 +202,11 @@ export class AppearanceService<T extends AppearanceTarget> {
         this.startupDiagnostics = [{ code: `${this.diagnosticPrefix}_STARTUP_FALLBACK`, message: `The selected ${this.label} startup video is unavailable; the built-in animation will be used.` }];
       }
     }
-    await this.runtime!.configureStartup({ enabled: settings.enabled, video });
+    return (await this.runtime!.configureStartup({ enabled: settings.enabled, video }))?.controllerMigrated === true;
   }
   private ensureStartup(): Promise<void> {
     if (!this.startupConfigured) {
-      const job = this.startupSettings().then(settings => this.configureStartup(settings));
+      const job = this.startupSettings().then(async settings => { await this.configureStartup(settings); });
       this.startupConfigured = job;
       void job.catch(() => { if (this.startupConfigured === job) this.startupConfigured = undefined; });
     }
@@ -209,10 +232,15 @@ export class AppearanceService<T extends AppearanceTarget> {
       }
       const saved = await saveStartupAnimationSettings(this.directory, settings);
       this.startupConfigured = undefined;
+      let controllerMigrated: boolean;
       if (selected) {
         this.startupDiagnostics = [];
-        await this.runtime!.configureStartup({ enabled: saved.enabled, video: saved.enabled ? selected.video : null });
-      } else await this.configureStartup(saved);
+        controllerMigrated = (await this.runtime!.configureStartup({ enabled: saved.enabled, video: saved.enabled ? selected.video : null }))?.controllerMigrated === true;
+      } else controllerMigrated = await this.configureStartup(saved);
+      if (controllerMigrated) {
+        const active = await this.active();
+        if (active && !active.paused) await this.runtime!.apply(await this.payload(active));
+      }
       this.startupConfigured = Promise.resolve();
       return saved;
     });
@@ -267,18 +295,15 @@ export class AppearanceService<T extends AppearanceTarget> {
             return { local, content, metadata };
           });
           // Codex-specific CSS is intentionally excluded from appearance payloads.
-          const inherited = request ? mergeParameters(parameterSubset({}), (await this.parameters(request.theme)).parameters) : parameterSubset({});
+          const inherited = request ? mergeParameters(parameterSubset({}), (await this.parameters(request.theme, local)).parameters) : parameterSubset({});
           const parameters = parameterSubset(mergeParameters(inherited, request?.parameters ?? {}));
-          const mediaDigest = sha256([content.media]), mediaFile = path.join(this.directory, "media", mediaDigest);
-          await privateDirectory(path.dirname(mediaFile));
-          const existing = await optionalBytes(mediaFile, this.directory, MAX_MEDIA_BYTES);
-          if (existing) { if (sha256([existing]) !== mediaDigest) throw new ContractError("IO_ERROR", `The ${this.label} media snapshot is damaged.`); }
-          else await durableBytes(mediaFile, this.directory, content.media);
+          const mediaDigest = sha256([content.media]);
+          const mediaFile = await this.saveMediaSnapshot(content.media, mediaDigest, metadata.mimeType);
           active = { schemaVersion: 1, theme: local.ref, themeRevision: content.details.revision,
             revision: digest({ themeRevision: content.details.revision, mediaDigest, parameters }), mediaDigest,
             mimeType: metadata.mimeType, mediaKind: metadata.mediaKind, parameters, paused: false };
           payload = { revision: active.revision, mimeType: active.mimeType, mediaKind: active.mediaKind, parameters,
-            mediaBase64: Buffer.from(content.media).toString("base64") };
+            ...this.mediaSource(content.media, this.target === "antigravity" ? mediaFile : undefined) };
         } else if (method === `${this.target}.resume`) {
           active = await this.active();
           if (!active) throw new ContractError("THEME_NOT_FOUND", `Select a ${this.label} background before resuming.`);

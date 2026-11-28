@@ -1,5 +1,5 @@
 import path from "node:path";
-import { boundedText, ContractError, parseThemePatch, record } from "../contracts/manager.mjs";
+import { boundedText, ContractError, parseAppearanceParameters, parseThemePatch, record } from "../contracts/manager.mjs";
 import type { PackageDetails } from "../contracts/manager.mjs";
 import { jsonObject, sha256 } from "./local-files.mjs";
 import { canonicalJson, editTheme } from "./theme-edit.mjs";
@@ -92,10 +92,12 @@ export async function decodeThemePackage(bytes: Uint8Array, extension: string, v
   }
 }
 export function describePackage(payload: PackagePayload): PackageDetails {
+  const applications = payload.config.applications;
   return { format: payload.format, name: payload.config.name as string, storageCategory: payload.config.category as string,
     tags: payload.config.tags as string[], hasCss: payload.css !== null, license: payload.license === null ? null : new TextDecoder().decode(payload.license),
     signatureIgnored: payload.signatureIgnored, fingerprint: packageFingerprint(payload.config, payload.media, payload.css, payload.license),
     storedParameters: parameters(payload.config).stored, previewParameters: parameters(payload.config).preview,
+    ...(record(applications) && applications.antigravity !== undefined ? { applications: { antigravity: parseAppearanceParameters(applications.antigravity) } } : {}),
     ...(record(payload.config.packageOrigin) ? { compatibility: communityCompatibility(payload.config.packageOrigin.manifest) } : {}) };
 }
 export async function encodeThemePackage(config: Record<string, unknown>, media: Uint8Array, extension: string,

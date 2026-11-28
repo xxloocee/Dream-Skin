@@ -146,7 +146,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   );
   const outputs = [
     {
-      content: await readFile(path.join(projectRoot, "runtime", "claude-renderer.mjs"), "utf8"),
+      content: (await readFile(path.join(projectRoot, "runtime", "claude-renderer.mjs"), "utf8"))
+        .replace("from './startup-animation/extension/video.mjs'", "from '../assets/startup-animation/extension/video.mjs'"),
       paths: ["windows/scripts/claude-renderer.mjs"],
     },
     {

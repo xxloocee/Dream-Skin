@@ -1,4 +1,6 @@
 import { readMp4VideoTrack } from './image-metadata.mjs';
+import { setMediaFileInput } from './renderer-session.mjs';
+import { installStartupVideo } from '../assets/startup-animation/extension/video.mjs';
 
 // Claude Code's inspected DOM is an application detail, not a stable public API.
 // Keep source construction separate so fixtures can exercise it without Electron.
@@ -24,7 +26,9 @@ export async function loadClaudeVideo(payload, signal, options = {}) {
   const support = await VideoDecoder.isConfigSupported(config);
   if (!support.supported) throw new Error(`Desktop video codec is not supported: ${config.codec}.`);
   if (signal.aborted) throw new Error('Desktop media request was superseded.');
-  const bytes = Uint8Array.from(atob(payload.mediaBase64), character => character.charCodeAt(0));
+  const binary = atob(payload.mediaBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   const element = document.createElement('canvas');
   const rotate = track.rotate ?? 0;
   const swapped = rotate === 90 || rotate === 270;
@@ -188,19 +192,93 @@ export async function loadClaudeMedia(payload, signal, loadVideo = loadClaudeVid
   } catch (error) { dispose(); throw error; }
 }
 
+export async function loadNativeFileMedia(payload, signal) {
+  const input = document.getElementById(payload.mediaInputId);
+  const url = URL.createObjectURL(input.files[0]);
+  input.remove();
+  const video = payload.mediaKind === 'video';
+  const element = document.createElement(video ? 'video' : 'img');
+  let disposed = false, failed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    signal.removeEventListener('abort', abort);
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    element.removeEventListener('error', error);
+    if (video) element.pause();
+    element.removeAttribute('src');
+    if (video) element.load();
+    element.remove();
+    URL.revokeObjectURL(url);
+  };
+  let rejectLoading;
+  const abort = () => { rejectLoading?.(new Error('Desktop media request was superseded.')); dispose(); };
+  const error = () => { failed = true; rejectLoading?.(new Error('Desktop native media could not be loaded.')); };
+  const visibilityChanged = () => {
+    if (disposed || !video) return;
+    if (document.hidden) element.pause();
+    else element.play().catch(error);
+  };
+  if (video) {
+    element.muted = true;
+    element.defaultMuted = true;
+    element.autoplay = true;
+    element.loop = true;
+    element.playsInline = true;
+    element.preload = 'auto';
+    element.disablePictureInPicture = true;
+    element.defaultPlaybackRate = element.playbackRate = payload.parameters.playbackRate ?? 1;
+  } else element.alt = '';
+  element.addEventListener('error', error);
+  signal.addEventListener('abort', abort, { once: true });
+  let timer, loaded;
+  try {
+    await new Promise((resolve, reject) => {
+      rejectLoading = reject;
+      timer = setTimeout(() => reject(new Error('Desktop native media load deadline exceeded.')), 6000);
+      loaded = () => resolve();
+      if (video) element.addEventListener('loadeddata', loaded, { once: true });
+      if (signal.aborted) { abort(); return; }
+      element.src = url;
+      if (video) element.play().catch(reject);
+      else element.decode().then(resolve, reject);
+    });
+    if (video) {
+      document.addEventListener('visibilitychange', visibilityChanged);
+      visibilityChanged();
+    }
+    return { element, width: video ? element.videoWidth : element.naturalWidth,
+      height: video ? element.videoHeight : element.naturalHeight, dispose,
+      healthy: () => !disposed && !failed && (video ? element.readyState >= 2 : element.complete && element.naturalWidth > 0) };
+  } catch (error) { dispose(); throw error; }
+  finally {
+    clearTimeout(timer);
+    rejectLoading = null;
+    signal.removeEventListener('abort', abort);
+    if (loaded) element.removeEventListener('loadeddata', loaded);
+  }
+}
+
 export async function claudeRendererOperation(action, payload, layout, loadMedia, loadVideo, target = 'claude') {
-  const namespace = target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
+  const namespace = target === 'antigravity' ? 'Antigravity' : target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
   const key = `__dreamskin${namespace}RuntimeV1`;
   const pendingKey = `__dreamskin${namespace}PendingV1`;
   const readyKey = `__dreamskin${namespace}ReadyV1`;
   const startupKey = `__dreamskin${namespace}StartupV1`;
   const marker = `data-dreamskin-${target}-v1`;
-  const validBoundary = () => ((target === 'dsh' || target === 'dsh-next')
+  const nativeAppearance = () => document.body?.matches('.dark, .theme-dark') ? 'dark'
+    : document.body?.matches('.light, .theme-light') ? 'light'
+    : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const appearanceStatus = () => target === 'antigravity' ? { nativeAppearance: nativeAppearance() } : {};
+  const validBoundary = () => (target === 'antigravity'
+    ? location.protocol === 'https:' && location.hostname === '127.0.0.1'
+    : (target === 'dsh' || target === 'dsh-next')
     ? location.protocol === 'dsh-app:' && location.hostname === 'app' && location.pathname === '/'
     : location.protocol === 'app:' && location.hostname === 'localhost' &&
     (location.pathname === '/epitaxy' || location.pathname.startsWith('/epitaxy/')) &&
     [...document.querySelectorAll('iframe,webview')].every(frame => window[startupKey]?.frames.has(frame))) && window.top === window;
-  const validPage = () => validBoundary() && ((target === 'dsh' || target === 'dsh-next') ? !!document.querySelector('#root')?.firstElementChild
+  const validPage = () => validBoundary() && (target === 'antigravity' ? !!document.querySelector('#root .agy-shell')
+    : (target === 'dsh' || target === 'dsh-next') ? !!document.querySelector('#root')?.firstElementChild
     : !!document.querySelector('main.dframe-content') && !!document.querySelector('aside.dframe-sidebar') && !!document.querySelector('.dframe-root'));
   const removeStartup = () => window[startupKey]?.remove();
   const cancelReady = () => { window[readyKey]?.abort(); delete window[readyKey]; };
@@ -243,8 +321,17 @@ export async function claudeRendererOperation(action, payload, layout, loadMedia
     const applied = current?.active();
     const startup = window[startupKey];
     const startupStatus = startup?.api.status();
-    return { renderer: applied ? 'applied' : current ? 'unknown' : 'removed', revision: applied ? current.revision : null,
-      startupError: startupStatus && ['failed', 'timeout'].includes(startupStatus.phase) ? `${target === 'dsh-next' ? 'DSH Next' : namespace === 'Dsh' ? 'DSH rc' : 'Claude'} startup animation ${startupStatus.phase}.` : null };
+    return { renderer: applied ? 'applied' : current ? 'unknown' : 'removed', revision: applied ? current.revision : null, ...appearanceStatus(),
+      startupError: startupStatus && ['failed', 'timeout'].includes(startupStatus.phase) ? `${target === 'antigravity' ? 'AntiGravity' : target === 'dsh-next' ? 'DSH Next' : namespace === 'Dsh' ? 'DSH rc' : 'Claude'} startup animation ${startupStatus.phase}.` : null };
+  }
+  if (action === 'update') {
+    try {
+      if (current?.mediaKey === payload.mediaKey && current.active()) {
+        current.update(payload);
+        return { renderer: 'applied', revision: current.revision, ...appearanceStatus() };
+      }
+      return { renderer: 'media-required', revision: null };
+    } finally { releasePending(); }
   }
   let media;
   let installed = false;
@@ -264,15 +351,92 @@ export async function claudeRendererOperation(action, payload, layout, loadMedia
     const p = payload.parameters;
     const darkQuery = matchMedia('(prefers-color-scheme: dark)');
     const draw = () => {
-      const dark = p.appearance === 'dark' || (p.appearance !== 'light' && darkQuery.matches);
+      const autoDark = target === 'antigravity' && document.body.matches('.dark, .theme-dark, .light, .theme-light')
+        ? document.body.matches('.dark, .theme-dark') : darkQuery.matches;
+      const dark = p.appearance === 'dark' || (p.appearance !== 'light' && autoDark);
       const color = dark ? '24,24,28' : '248,247,244';
       const shell = p.shellOpacity ?? .25;
       const surface = p.surfaceOpacity ?? .3;
+      const bubble = p.bubbleOpacity ?? 0;
+      const foreground = dark ? '#FFFFFF' : '#0A0A0C';
+      const secondary = dark ? '#EAEBF1' : '#3F3F46';
+      const muted = dark ? '#A8A9B2' : '#71717A';
+      const ink = dark ? '255,255,255' : '10,10,12';
+      const accentRgb = p.accent ? [1, 3, 5].map(offset => parseInt(p.accent.slice(offset, offset + 2), 16) / 255) : null;
+      const accentLuminance = accentRgb?.map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+      const accentInk = accentLuminance > .179 ? '#0A0A0C' : '#FFFFFF';
       const box = layout(media, { width: innerWidth, height: innerHeight }, p);
       Object.assign(media.element.style, { width: `${box.width}px`, height: `${box.height}px`, left: `${box.x}px`, top: `${box.y}px` });
       background.style.background = `rgb(${color})`;
       mask.style.background = `rgba(${color},${shell})`;
-      const surfaces = (target === 'dsh' || target === 'dsh-next') ? `
+      const surfaces = target === 'antigravity' ? `
+html[${marker}="active"] body {
+  color-scheme: ${dark ? 'dark' : 'light'};
+  color: ${foreground};
+  --foreground: ${foreground} !important;
+  --color-foreground: ${foreground} !important;
+  --secondary-foreground: ${secondary} !important;
+  --color-secondary-foreground: ${secondary} !important;
+  --muted-foreground: ${muted} !important;
+  --color-muted-foreground: ${muted} !important;
+  --secondary: rgba(${ink},.075) !important;
+  --color-secondary: rgba(${ink},.075) !important;
+  --muted: rgba(${ink},.06) !important;
+  --color-muted: rgba(${ink},.06) !important;
+  --border: rgba(${ink},.11) !important;
+  --color-border: rgba(${ink},.11) !important;
+  --card-border: rgba(${ink},.13) !important;
+  --color-card-border: rgba(${ink},.13) !important;
+  --sidebar-secondary: rgba(${ink},.13) !important;
+  --color-sidebar-secondary: rgba(${ink},.13) !important;
+  --sidebar-muted: rgba(${ink},.075) !important;
+  --color-sidebar-muted: rgba(${ink},.075) !important;
+  ${p.accent ? `
+  --primary: ${p.accent} !important;
+  --color-primary: ${p.accent} !important;
+  --primary-foreground: ${accentInk} !important;
+  --color-primary-foreground: ${accentInk} !important;
+  --focus-ring-color: color-mix(in srgb, ${p.accent} 38%, transparent) !important;
+  --nux-focus-ring: color-mix(in srgb, ${p.accent} 55%, transparent) !important;` : ''}
+}
+html[${marker}="active"] body,
+html[${marker}="active"] #root,
+html[${marker}="active"] .agy-shell,
+html[${marker}="active"] .agy-inset-shell { background: transparent !important; }
+html[${marker}="active"] .agy-shell,
+html[${marker}="active"] .agy-inset-shell {
+  --background: transparent !important;
+  --color-background: transparent !important;
+  --content: transparent !important;
+  --shell: transparent !important;
+  --shell-canvas: transparent !important;
+  --sidebar: rgba(${color},${surface * .5}) !important;
+  --color-sidebar: rgba(${color},${surface * .5}) !important;
+  --card: rgba(${color},${surface}) !important;
+  --color-card: rgba(${color},${surface}) !important;
+}
+html[${marker}="active"] .agy-shell [role="navigation"] { background: rgba(${color},${surface * .5}) !important; }
+html[${marker}="active"] .surface-composer {
+  --onyx-frame: transparent !important;
+  background: rgba(${color},${surface}) !important;
+}
+html[${marker}="active"] .surface-composer > .surface-composer-card { background: transparent !important; }
+html[${marker}="active"] :is(.agy-dialog, .surface-opaque, .surface-glass) {
+  --background: transparent !important;
+  --color-background: transparent !important;
+  --content: transparent !important;
+  --sidebar: rgba(${color},${surface * .5}) !important;
+  --color-sidebar: rgba(${color},${surface * .5}) !important;
+  --card: rgba(${color},${surface}) !important;
+  --color-card: rgba(${color},${surface}) !important;
+  background: rgba(${color},${surface}) !important;
+}
+html[${marker}="active"] .agy-dialog { backdrop-filter: blur(16px); }
+html[${marker}="active"] :is([data-testid="user-message-bubble"], [data-testid="agent-message-bubble"], [data-testid="teammate-message-bubble"]) {
+  background: rgba(${color},${bubble}) !important;
+}
+` : (target === 'dsh' || target === 'dsh-next') ? `
 html[${marker}="active"] body,
 html[${marker}="active"] #root { background: transparent !important; }
 html[${marker}="active"] body,
@@ -315,6 +479,7 @@ ${surfaces}
     document.documentElement.setAttribute(marker, 'active');
     const remove = () => {
       observer.disconnect();
+      themeObserver?.disconnect();
       removeEventListener('resize', draw);
       removeEventListener('popstate', routeChanged);
       removeEventListener('hashchange', routeChanged);
@@ -329,29 +494,39 @@ ${surfaces}
     // Session switches rebuild the shell while the route remains in Code.
     const routeChanged = () => { if (!validBoundary()) remove(); };
     const observer = new MutationObserver(routeChanged);
-    const state = { remove, revision: payload.revision, active: () => validBoundary() && background.isConnected && style.isConnected && media.healthy() &&
+    const themeObserver = target === 'antigravity' ? new MutationObserver(draw) : null;
+    const state = { remove, revision: payload.revision, mediaKey: payload.mediaKey,
+      update(next) {
+        Object.assign(p, next.parameters);
+        if (payload.mediaKind === 'video') media.element.playbackRate = p.playbackRate ?? 1;
+        state.revision = next.revision;
+        draw();
+      },
+      active: () => validBoundary() && background.isConnected && style.isConnected && media.healthy() &&
       document.documentElement.getAttribute(marker) === 'active' && !!style.sheet?.cssRules.length };
     window[key] = state; installed = true;
     observer.observe(document.documentElement, { childList: true, subtree: true });
+    themeObserver?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     addEventListener('resize', draw);
     addEventListener('popstate', routeChanged);
     addEventListener('hashchange', routeChanged);
     darkQuery.addEventListener('change', draw);
-    return { renderer: state.active() ? 'applied' : 'unknown', revision: state.revision };
+    return { renderer: state.active() ? 'applied' : 'unknown', revision: state.revision, ...appearanceStatus() };
   } finally { if (!installed) media?.dispose(); releasePending(); }
 }
 
 function prepareClaudePayload(payload) {
   if (payload?.mediaKind !== 'video') return payload;
-  const bytes = Uint8Array.from(atob(payload.mediaBase64), character => character.charCodeAt(0));
+  const bytes = Buffer.from(payload.mediaBase64, 'base64');
   const videoTrack = readMp4VideoTrack(bytes);
   if (!videoTrack) throw new Error('Desktop MP4 video track could not be prepared for playback.');
   return { ...payload, videoTrack };
 }
 
 export function buildClaudeRendererSource(action, payload = null, target = 'claude') {
-  if (!['inspect', 'apply', 'remove', 'removeStartup', 'ready', 'cancelReady'].includes(action)) throw new Error('Unsupported Claude renderer operation.');
-  return `(${claudeRendererOperation.toString()})(${JSON.stringify(action)},${JSON.stringify(prepareClaudePayload(payload))},${claudeBackgroundLayout.toString()},${loadClaudeMedia.toString()},${loadClaudeVideo.toString()},${JSON.stringify(target)})`;
+  if (!['inspect', 'apply', 'update', 'remove', 'removeStartup', 'ready', 'cancelReady'].includes(action)) throw new Error('Unsupported Claude renderer operation.');
+  const native = target === 'antigravity';
+  return `(${claudeRendererOperation.toString()})(${JSON.stringify(action)},${JSON.stringify(native ? payload : prepareClaudePayload(payload))},${claudeBackgroundLayout.toString()},${native ? loadNativeFileMedia.toString() : loadClaudeMedia.toString()},${native ? 'null' : loadClaudeVideo.toString()},${JSON.stringify(target)})`;
 }
 
 function installClaudeStartupVideo(payload, loadVideo) {
@@ -404,13 +579,17 @@ function installClaudeStartupVideo(payload, loadVideo) {
 }
 
 export function buildClaudeStartupVideoSource(video, target = 'claude') {
+  if (target === 'antigravity') return {
+    source: buildClaudeStartupSource(`(${installStartupVideo.toString()})()`, target),
+    mediaFilePath: video.mediaFilePath,
+  };
   const payload = prepareClaudePayload({ ...video, mediaKind: 'video', parameters: { playbackRate: 1 } });
   return buildClaudeStartupSource(`(${installClaudeStartupVideo.toString()})(${JSON.stringify(payload)},${loadClaudeVideo.toString()})`, target);
 }
 
 export function buildClaudeStartupSource(source, target = 'claude') {
   return `(()=>{
-    const key=${JSON.stringify(target === 'dsh-next' ? '__dreamskinDshNextStartupV1' : target === 'dsh' ? '__dreamskinDshStartupV1' : '__dreamskinClaudeStartupV1')};
+    const key=${JSON.stringify(target === 'antigravity' ? '__dreamskinAntigravityStartupV1' : target === 'dsh-next' ? '__dreamskinDshNextStartupV1' : target === 'dsh' ? '__dreamskinDshStartupV1' : '__dreamskinClaudeStartupV1')};
     const owned=window[key];
     if(owned)return {installed:true,alreadyActive:true};
     if(window.__aemeathExtension)throw new Error('Another startup animation already owns this page.');
@@ -431,32 +610,90 @@ export function buildClaudeStartupSource(source, target = 'claude') {
 
 // Lives in Claude's main process so closing the manager transport does not
 // disable a user's selected appearance. All listeners and sources are owned.
-export function installClaudeMainController(electron, rendererSource, target = 'claude') {
-  const namespace = target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
+export function installClaudeMainController(electron, rendererSource, target = 'claude', setFileInput = null) {
+  const namespace = target === 'antigravity' ? 'Antigravity' : target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
   const key = `__dreamskin${namespace}ControllerV1`;
   const dispatchKey = `__dreamskin${namespace}DispatchV1`;
   if (globalThis[key]) return globalThis[key];
   const records = new Map();
   let desired = null, startupSource = null, epoch = 0, disposed = false, commanding = false;
-  const isDsh = target === 'dsh' || target === 'dsh-next';
+  const isDsh = target === 'dsh' || target === 'dsh-next' || target === 'antigravity';
   const eligible = (page, anyRoute = false) => {
-    if (page.isDestroyed() || page.getType() !== 'window') return false;
+    if (page.isDestroyed() || (page.getType() !== 'window' && !(target === 'antigravity' && page.getType() === 'browserView'))) return false;
     try {
       const url = new URL(page.getURL());
-      return (target === 'dsh' || target === 'dsh-next') ? url.protocol === 'dsh-app:' && url.hostname === 'app' && url.pathname === '/'
+      return target === 'antigravity' ? url.protocol === 'https:' && url.hostname === '127.0.0.1'
+        : (target === 'dsh' || target === 'dsh-next') ? url.protocol === 'dsh-app:' && url.hostname === 'app' && url.pathname === '/'
         : url.protocol === 'app:' && url.hostname === 'localhost' && (anyRoute || url.pathname === '/epitaxy' || url.pathname.startsWith('/epitaxy/'));
     }
     catch { return false; }
   };
   const current = (record, generation, document, dispatch) => !disposed && globalThis[key] === controller && epoch === generation &&
     record.document === document && (!dispatch || globalThis[dispatchKey] === dispatch);
+  // Reuse the page debugger for Codex's CDP file handoff. Closing the manager
+  // leaves this controller and its local file sources available for navigation.
+  const withMediaFile = async (page, filePath, inputExpression, useFile) => {
+    if (!page.debugger.isAttached()) {
+      page.debugger.attach('1.3');
+      records.get(page).debuggerOwned = true;
+    }
+    const session = { send: (method, params) => page.debugger.sendCommand(method, params) };
+    const lookup = await session.send('Runtime.evaluate', { expression: inputExpression, returnByValue: false });
+    const objectId = lookup.result?.objectId;
+    if (!objectId) throw new Error('Desktop media file input was not installed.');
+    await setFileInput(session, objectId, filePath);
+    return useFile();
+  };
+  const applyPage = async (page, payload, stillCurrent) => {
+    if (target !== 'antigravity') return page.executeJavaScript(rendererSource('apply', payload));
+    const { mediaFilePath, ...mediaPayload } = payload;
+    mediaPayload.mediaKey = mediaFilePath;
+    const updated = await page.executeJavaScript(rendererSource('update', mediaPayload));
+    if (updated.renderer !== 'media-required' || !stillCurrent()) return updated;
+    const mediaInputId = `dreamskin-antigravity-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      return await withMediaFile(page, mediaFilePath, `(()=>{
+        const input=document.createElement('input');input.type='file';input.hidden=true;
+        input.id=${JSON.stringify(mediaInputId)};document.documentElement.append(input);return input;
+      })()`, () => stillCurrent()
+        ? page.executeJavaScript(rendererSource('apply', { ...mediaPayload, mediaInputId }))
+        : { renderer: 'unknown', revision: null });
+    } finally {
+      if (!page.isDestroyed()) await page.executeJavaScript(`document.getElementById(${JSON.stringify(mediaInputId)})?.remove()`);
+    }
+  };
   const playStartup = async (record, generation, document, dispatch) => {
     if (!startupSource || record.started || !current(record, generation, document, dispatch) || !eligible(record.page)) return;
     // Consume before crossing the async boundary so lifecycle and apply cannot
     // both play this document. Playback failure does not undo its background.
     record.started = true;
     record.startupError = null;
-    try { await record.page.executeJavaScript(startupSource); }
+    const source = startupSource;
+    try {
+      if (target === 'antigravity' && typeof source === 'object') {
+        const startupKey = JSON.stringify(`__dreamskin${namespace}StartupV1`);
+        const instanceId = JSON.stringify(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        const owned = `window[${startupKey}]?.instanceId===${instanceId}`;
+        const release = () => record.page.isDestroyed() ? null : record.page.executeJavaScript(`if(${owned})window[${startupKey}].remove()`);
+        const result = await record.page.executeJavaScript(`(()=>{
+          const result=${source.source};
+          if(!result.alreadyActive)window[${startupKey}].instanceId=${instanceId};return result;
+        })()`);
+        if (result.alreadyActive) return;
+        try {
+          if (!current(record, generation, document, dispatch)) return;
+          await withMediaFile(record.page, source.mediaFilePath,
+            `${owned} ? document.getElementById("dream-skin-startup-video-file") : null`, () => {
+              if (current(record, generation, document, dispatch)) return record.page.executeJavaScript(`${owned} && window[${startupKey}].api.bind()`);
+            });
+        } catch (error) {
+          const status = record.page.isDestroyed() ? null : await record.page.executeJavaScript(`${owned} ? window[${startupKey}].api.status() : null`);
+          if (!status?.completed) { await release(); throw error; }
+        } finally {
+          if (!current(record, generation, document, dispatch)) await release();
+        }
+      } else await record.page.executeJavaScript(source);
+    }
     catch (error) { if (current(record, generation, document, dispatch)) record.startupError = String(error?.message ?? error); }
   };
   const run = async record => {
@@ -468,7 +705,7 @@ export function installClaudeMainController(electron, rendererSource, target = '
       const ready = await record.page.executeJavaScript(rendererSource('ready'));
       if (!ready || disposed || globalThis[key] !== controller || epoch !== generation || record.document !== document) return;
       if (desired) {
-        const result = await record.page.executeJavaScript(rendererSource('apply', desired));
+        const result = await applyPage(record.page, desired, () => current(record, generation, document));
         if (disposed || globalThis[key] !== controller || epoch !== generation || record.document !== document) return;
         if (result?.renderer !== 'applied' || result.revision !== desired.revision) throw new Error('Desktop background could not be reapplied to the new document.');
       }
@@ -482,15 +719,18 @@ export function installClaudeMainController(electron, rendererSource, target = '
     }
   };
   const attach = (page, existing = false) => {
-    if (page.isDestroyed() || page.getType() !== 'window' || records.has(page)) return;
-    const record = { page, document: 0, started: existing, running: false, dirty: false, error: null, startupError: null, listeners: [] };
+    if (page.isDestroyed() || (page.getType() !== 'window' && !(target === 'antigravity' && page.getType() === 'browserView')) || records.has(page)) return;
+    const record = { page, document: 0, started: existing, running: false, dirty: false, debuggerOwned: false, error: null, startupError: null, listeners: [] };
     const changed = details => {
       if (!details.isMainFrame || details.isSameDocument) return;
       record.document++; record.started = false; record.error = null; record.startupError = null;
     };
     const navigated = () => { void run(record); };
     const destroyed = () => { records.delete(page); };
-    record.listeners = [['did-start-navigation', changed], ['dom-ready', navigated], ['did-finish-load', navigated], ['did-navigate-in-page', navigated], ['destroyed', destroyed]];
+    // AntiGravity keeps this background across same-document routes; replaying
+    // its full video payload here stalls ordinary interface interactions.
+    record.listeners = [['did-start-navigation', changed], ['dom-ready', navigated], ['did-finish-load', navigated],
+      ...(target === 'antigravity' ? [] : [['did-navigate-in-page', navigated]]), ['destroyed', destroyed]];
     for (const [event, listener] of record.listeners) page.on(event, listener);
     records.set(page, record);
   };
@@ -498,7 +738,7 @@ export function installClaudeMainController(electron, rendererSource, target = '
   electron.app.on('web-contents-created', created);
   for (const page of electron.webContents.getAllWebContents()) attach(page, true);
   const controller = {
-    controllerVersion: 2,
+    controllerVersion: target === 'antigravity' ? 6 : 2,
     rendererSourceKey: rendererSource.toString(),
     configuredStartupSource: null,
     async command(action, payload, source = null, shouldPlayStartup = false) {
@@ -507,6 +747,7 @@ export function installClaudeMainController(electron, rendererSource, target = '
         for (const page of electron.webContents.getAllWebContents().filter(page => eligible(page))) {
           try {
             const result = await page.executeJavaScript(rendererSource('inspect'));
+            if (target === 'antigravity' && result.renderer === 'unavailable') continue;
             const record = records.get(page);
             results.push({ ...result, error: record?.error || result.error, startupError: record?.startupError || result.startupError });
           } catch (error) { results.push({ renderer: 'unknown', failed: true, error: String(error?.message ?? error) }); }
@@ -542,7 +783,10 @@ export function installClaudeMainController(electron, rendererSource, target = '
           if (epoch !== generation || globalThis[dispatchKey] !== dispatch) return { supported: true, results, cancelled: true };
           try {
             const record = records.get(page), document = record?.document;
-            const result = await page.executeJavaScript(rendererSource(action === 'configureStartup' ? (source ? 'cancelReady' : 'removeStartup') : action, payload));
+            const result = action === 'apply'
+              ? await applyPage(page, payload, () => current(record, generation, document, dispatch))
+              : await page.executeJavaScript(rendererSource(action === 'configureStartup' ? (source ? 'cancelReady' : 'removeStartup') : action, payload));
+            if (target === 'antigravity' && result.renderer === 'unavailable') continue;
             results.push(result);
             if (action === 'apply' && result.renderer === 'applied' && result.revision === payload.revision) {
               if (record && current(record, generation, document, dispatch)) {
@@ -557,6 +801,9 @@ export function installClaudeMainController(electron, rendererSource, target = '
         if (action === 'apply' && (!results.length || results.some(row => row.renderer !== 'applied' || row.revision !== payload.revision))) desired = previous;
         return { supported: true, results };
       } finally {
+        if (action === 'remove') for (const record of records.values()) {
+          if (record.debuggerOwned && !record.page.isDestroyed() && record.page.debugger.isAttached()) record.page.debugger.detach();
+        }
         if (epoch === generation) {
           commanding = false;
           if (!disposed) for (const record of records.values()) if (record.dirty) void run(record);
@@ -569,11 +816,12 @@ export function installClaudeMainController(electron, rendererSource, target = '
 }
 
 export function buildClaudeMainSource(action, payload = null, startupSource = null, target = 'claude', playStartup = false) {
-  payload = prepareClaudePayload(payload);
-  const namespace = target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
+  const native = target === 'antigravity';
+  if (!native) payload = prepareClaudePayload(payload);
+  const namespace = target === 'antigravity' ? 'Antigravity' : target === 'dsh-next' ? 'DshNext' : target === 'dsh' ? 'Dsh' : 'Claude';
   const controllerKey = JSON.stringify(`__dreamskin${namespace}ControllerV1`);
   const dispatchKey = JSON.stringify(`__dreamskin${namespace}DispatchV1`);
-  const factory = `function(action,payload){return '('+${JSON.stringify(claudeRendererOperation.toString())}+')('+JSON.stringify(action)+','+JSON.stringify(payload ?? null)+','+${JSON.stringify(claudeBackgroundLayout.toString())}+','+${JSON.stringify(loadClaudeMedia.toString())}+','+${JSON.stringify(loadClaudeVideo.toString())}+','+${JSON.stringify(JSON.stringify(target))}+')';}`;
+  const factory = `function(action,payload){return '('+${JSON.stringify(claudeRendererOperation.toString())}+')('+JSON.stringify(action)+','+JSON.stringify(payload ?? null)+','+${JSON.stringify(claudeBackgroundLayout.toString())}+','+${JSON.stringify(native ? loadNativeFileMedia.toString() : loadClaudeMedia.toString())}+','+${JSON.stringify(native ? 'null' : loadClaudeVideo.toString())}+','+${JSON.stringify(JSON.stringify(target))}+')';}`;
   return `(async()=>{
     let electron;
     if(typeof require==='function')electron=require('electron');
@@ -585,18 +833,18 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     if(!electron?.webContents||!electron.app)return {supported:false};
     const rendererSource=${factory};
     let controller=globalThis[${controllerKey}];
-    ${action === 'apply' ? `let savedStartupSource, migrationStartupError=null;
-    if(controller&&(controller.controllerVersion!==2||controller.rendererSourceKey!==rendererSource.toString())){
+    ${action === 'apply' || native && action === 'configureStartup' ? `let savedStartupSource, migrationStartupError=null, controllerMigrated=false;
+    if(controller&&(controller.controllerVersion!==${native ? 6 : 2}||controller.rendererSourceKey!==rendererSource.toString())){
       const previous=controller;
-      savedStartupSource=previous.configuredStartupSource??null;
+      savedStartupSource=${native ? 'previous.controllerVersion>=5 ? previous.configuredStartupSource??null : null' : 'previous.configuredStartupSource??null'};
       const removed=await previous.command('remove',null);
       if(removed.cancelled)return removed;
       const active=globalThis[${controllerKey}];
       if(active&&active!==previous)return {...removed,cancelled:true};
       if(active===previous)delete globalThis[${controllerKey}];
-      controller=null;
+      controller=null;controllerMigrated=true;
     }` : ''}
-    ${action === 'inspect' || action === 'remove' ? '' : `controller??=(${installClaudeMainController.toString()})(electron,rendererSource,${JSON.stringify(target)});`}
+    ${action === 'inspect' || action === 'remove' ? '' : `controller??=(${installClaudeMainController.toString()})(electron,rendererSource,${JSON.stringify(target)},${native ? setMediaFileInput.toString() : 'null'});`}
     ${action === 'apply' ? `if(savedStartupSource!==undefined){
       const configuring=controller.command('configureStartup',null,savedStartupSource);
       const dispatch=globalThis[${dispatchKey}];
@@ -615,7 +863,7 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
       if(result.cancelled)return result;
       if(globalThis[${controllerKey}]!==controller||globalThis[${dispatchKey}]!==dispatch)return {...result,cancelled:true};
       if(!result.results.some(row=>row.failed||row.renderer!=='removed'))controller.configuredStartupSource=source;
-      return result;` : action === 'apply' ? `const result=await controller.command('apply',${JSON.stringify(payload)},null,${JSON.stringify((target === 'dsh' || target === 'dsh-next') && playStartup)});
+      return ${native ? '{...result,controllerMigrated}' : 'result'};` : action === 'apply' ? `const result=await controller.command('apply',${JSON.stringify(payload)},null,${JSON.stringify(target !== 'claude' && playStartup)});
       if(migrationStartupError)for(const row of result.results)row.startupError=row.startupError||migrationStartupError;
       return result;` : `return controller.command(${JSON.stringify(action)},${JSON.stringify(payload)},${JSON.stringify(startupSource)});`}
     }
@@ -623,11 +871,15 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     if(dispatch)globalThis[${dispatchKey}]=dispatch;
     const results=[];
     for(const page of electron.webContents.getAllWebContents()){
-      if(page.isDestroyed()||page.getType()!=='window')continue;
+      if(page.isDestroyed()||(page.getType()!=='window'&&!(${JSON.stringify(target === 'antigravity')}&&page.getType()==='browserView')))continue;
       let url;try{url=new URL(page.getURL());}catch{continue;}
-      ${(target === 'dsh' || target === 'dsh-next') ? "if(url.protocol!=='dsh-app:'||url.hostname!=='app'||url.pathname!=='/')continue;" : `if(url.protocol!=='app:'||url.hostname!=='localhost'||(${JSON.stringify(action)}!=='remove'&&url.pathname!=='/epitaxy'&&!url.pathname.startsWith('/epitaxy/')))continue;`}
+      ${target === 'antigravity' ? "if(url.protocol!=='https:'||url.hostname!=='127.0.0.1')continue;" : (target === 'dsh' || target === 'dsh-next') ? "if(url.protocol!=='dsh-app:'||url.hostname!=='app'||url.pathname!=='/')continue;" : `if(url.protocol!=='app:'||url.hostname!=='localhost'||(${JSON.stringify(action)}!=='remove'&&url.pathname!=='/epitaxy'&&!url.pathname.startsWith('/epitaxy/')))continue;`}
       if(dispatch&&globalThis[${dispatchKey}]!==dispatch)return {supported:true,results,cancelled:true};
-      try{results.push(await page.executeJavaScript(rendererSource(${JSON.stringify(action)},null)));}
+      try{
+        const result=await page.executeJavaScript(rendererSource(${JSON.stringify(action)},null));
+        ${target === 'antigravity' ? "if(result.renderer==='unavailable')continue;" : ''}
+        results.push(result);
+      }
       catch(error){results.push({renderer:'unknown',failed:true,error:String(error?.message??error)});}
     }
     if(dispatch&&globalThis[${dispatchKey}]!==dispatch)return {supported:true,results,cancelled:true};

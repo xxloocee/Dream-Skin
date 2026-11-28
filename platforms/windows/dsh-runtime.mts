@@ -7,8 +7,8 @@ export class WindowsDshRuntime extends WindowsElectronRuntime {
   private preparing: Promise<boolean> | null = null;
   private readinessDeadline = 0;
   constructor(root: string, private readonly dshTarget: DshTarget = "dsh") { super(root, dshTarget); }
-  private get dshLabel(): string { return this.dshTarget === "dsh-next" ? "DSH Next" : "DSH rc"; }
-  private get dshPrefix(): string { return this.dshTarget === "dsh-next" ? "DSH_NEXT" : "DSH"; }
+  private get dshLabel(): string { return this.dshTarget === "antigravity" ? "AntiGravity" : this.dshTarget === "dsh-next" ? "DSH Next" : "DSH rc"; }
+  private get dshPrefix(): string { return this.dshTarget === "antigravity" ? "ANTIGRAVITY" : this.dshTarget === "dsh-next" ? "DSH_NEXT" : "DSH"; }
 
   protected override async connect(): Promise<ClaudeRuntimeObservation | null> {
     // A status probe must join preparation rather than connect to the process

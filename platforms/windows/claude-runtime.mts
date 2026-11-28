@@ -10,11 +10,12 @@ type Endpoint = { address: string; port: number };
 type Application = { pid: number; executable: string; startTime?: string; listeners: Endpoint[] };
 type Payload = Parameters<ClaudeRuntimePort["apply"]>[0];
 type StartupPayload = Parameters<ClaudeRuntimePort["configureStartup"]>[0];
-type Target = "claude" | "dsh" | "dsh-next";
+type Target = "claude" | "dsh" | "dsh-next" | "antigravity";
+type StartupSource = string | { source: string; mediaFilePath: string } | null;
 type RendererModule = {
-  buildClaudeMainSource(action: string, payload?: Payload | null, startupSource?: string | null, target?: Target, playStartup?: boolean): string;
+  buildClaudeMainSource(action: string, payload?: Payload | null, startupSource?: StartupSource, target?: Target, playStartup?: boolean): string;
   buildClaudeStartupSource(source: string, target?: Target): string;
-  buildClaudeStartupVideoSource(video: NonNullable<StartupPayload["video"]>, target?: Target): string;
+  buildClaudeStartupVideoSource(video: NonNullable<StartupPayload["video"]>, target?: Target): Exclude<StartupSource, null>;
 };
 const samePath = (a: string, b: string) => path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
 const unavailable = (code: string, message: string, awaiting = false): ClaudeRuntimeObservation => ({
@@ -53,13 +54,17 @@ const targets = {
     notRunning: "Apply a skin to start DSH Next with its main process debugger.",
     debuggerRequired: "Apply a skin to restart DSH Next with its main process debugger.",
     pageRequired: "Open the main DSH Next application page (dsh-app://app/)." },
+  antigravity: { label: "AntiGravity", prefix: "ANTIGRAVITY", inventory: "",
+    notRunning: "Apply a skin to start AntiGravity.",
+    debuggerRequired: "Apply a skin to restart AntiGravity with its main process debugger.",
+    pageRequired: "Open the main AntiGravity application window." },
 };
 type TargetConfig = typeof targets[Target];
 
 async function inventory(target: TargetConfig, root: string): Promise<Application | null> {
   const systemRoot = process.env.SystemRoot;
   if (!systemRoot || !path.win32.isAbsolute(systemRoot)) throw new ContractError("RUNTIME_UNAVAILABLE", "Windows system directory is unavailable.");
-  const output = target.prefix !== "CLAUDE" ? JSON.stringify((await dshProcess(root, "inventory", undefined, 15000, target.prefix === "DSH_NEXT" ? "dsh-next" : "dsh")).applications) : await new Promise<string>((resolve, reject) => {
+  const output = target.prefix !== "CLAUDE" ? JSON.stringify((await dshProcess(root, "inventory", undefined, 15000, target.prefix === "ANTIGRAVITY" ? "antigravity" : target.prefix === "DSH_NEXT" ? "dsh-next" : "dsh")).applications) : await new Promise<string>((resolve, reject) => {
     execFile(path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(target.inventory, "utf16le").toString("base64")],
       { encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 262144 }, (error, stdout) => {
@@ -225,7 +230,7 @@ const IDENTITY = "({pid:process.pid,executable:process.execPath,electron:process
 export class WindowsElectronRuntime implements ClaudeRuntimePort {
   private session: InspectorSession | null = null;
   private rendererModule: Promise<RendererModule> | null = null;
-  private startupSource: string | null | undefined;
+  private startupSource: StartupSource | undefined;
   private startupSession: InspectorSession | null = null;
   private readonly config: TargetConfig;
   protected application: Application | null = null;
@@ -277,7 +282,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
     return unavailable(`${this.config.prefix}_DEBUGGER_UNVERIFIED`, `No verified ${this.config.label} Main Process Debugger is available. ${this.config.debuggerRequired}`, this.target === "claude");
   }
 
-  private async operation(action: "inspect" | "apply" | "remove" | "configureStartup", payload?: Payload, startupSource: string | null = null, playStartup = false): Promise<ClaudeRuntimeObservation> {
+  private async operation(action: "inspect" | "apply" | "remove" | "configureStartup", payload?: Payload, startupSource: StartupSource = null, playStartup = false): Promise<ClaudeRuntimeObservation & { controllerMigrated?: boolean }> {
     const connection = await this.connect();
     if (connection) return connection;
     const startupDiagnostics: ClaudeRuntimeObservation["diagnostics"] = [];
@@ -292,7 +297,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
     const session = this.session!;
     this.rendererModule ??= import(pathToFileURL(path.join(this.root, "windows", "scripts", "claude-renderer.mjs")).href) as Promise<RendererModule>;
     const expression = (await this.rendererModule).buildClaudeMainSource(action, payload ?? null, startupSource, this.target, this.target !== "claude" && playStartup);
-    let result: { supported?: boolean; cancelled?: boolean; results?: { renderer?: string; revision?: string; failed?: boolean; error?: string | null; startupError?: string | null }[] };
+    let result: { supported?: boolean; cancelled?: boolean; controllerMigrated?: boolean; results?: { renderer?: string; revision?: string; nativeAppearance?: "light" | "dark"; failed?: boolean; error?: string | null; startupError?: string | null }[] };
     try { result = await session.evaluate(expression) as typeof result; }
     catch (error) { if (error instanceof ContractError) throw error; throw new ContractError("RUNTIME_UNAVAILABLE", `${this.config.label} runtime could not complete the request.`, true); }
     if (result?.cancelled) throw new ContractError("RUNTIME_CHANGED", `A newer ${this.config.label} appearance command superseded this request.`, true);
@@ -303,7 +308,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
       }
       this.startupSource = startupSource;
       this.startupSession = session;
-      return { connection: "connected", renderer: "unknown", revision: null, diagnostics: [] };
+      return { connection: "connected", renderer: "unknown", revision: null, diagnostics: [], controllerMigrated: result.controllerMigrated ?? false };
     }
     // remove also succeeds when the target currently has no same-origin window:
     // unregistering the process controller is the meaningful operation.
@@ -335,7 +340,9 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
       : results.every(row => row.renderer === "removed") ? "removed" : "unknown";
     const errors = [...new Set(results.flatMap(row => row.error ? [row.error] : []))];
     const startupErrors = [...new Set(results.flatMap(row => row.startupError ? [row.startupError] : []))];
+    const nativeAppearance = results.find(row => row.nativeAppearance)?.nativeAppearance;
     return { connection: "connected", renderer, revision: renderer === "applied" ? revision! : null,
+      ...(nativeAppearance ? { nativeAppearance } : {}),
       diagnostics: [...startupDiagnostics, ...startupErrors.map(message => ({ code: `${this.config.prefix}_STARTUP_FAILED`, message })), ...(errors.length ? errors.map(message => ({ code: `${this.config.prefix}_LIFECYCLE_FAILED`, message }))
         : renderer === "unknown" ? [{ code: `${this.config.prefix}_WINDOWS_DIFFER`, message: `${this.config.label} windows do not have a consistent verified appearance.` }] : [])] };
   }
@@ -353,8 +360,8 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
       throw new ContractError("RUNTIME_UNAVAILABLE", `${this.config.label} background could not be applied; appearance state is unconfirmed.`, true);
     }
   }
-  async configureStartup(payload: StartupPayload): Promise<void> {
-    let source: string | null = null;
+  async configureStartup(payload: StartupPayload): Promise<{ controllerMigrated?: boolean }> {
+    let source: StartupSource = null;
     if (payload.enabled) {
       const animationRoot = path.join(this.root, "windows", "assets", "startup-animation");
       this.rendererModule ??= import(pathToFileURL(path.join(this.root, "windows", "scripts", "claude-renderer.mjs")).href) as Promise<RendererModule>;
@@ -371,6 +378,7 @@ export class WindowsElectronRuntime implements ClaudeRuntimePort {
       const diagnostic = observation.diagnostics[0];
       throw new ContractError("RUNTIME_UNAVAILABLE", diagnostic?.message ?? `${this.config.label} startup animation could not be configured.`, true);
     }
+    return { controllerMigrated: observation.controllerMigrated ?? false };
   }
   async remove(): Promise<ClaudeRuntimeObservation> {
     try { return await this.operation("remove"); }

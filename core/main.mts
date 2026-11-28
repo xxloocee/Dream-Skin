@@ -52,7 +52,8 @@ try {
     manager && platform.name === "windows" ? new WindowsClaudeRuntime(root) : undefined,
     () => defaultRuntimeTheme(root), mediaMetadataInspector(root, platform.name),
     manager && platform.name === "windows" ? new WindowsDshRuntime(root) : undefined,
-    manager && platform.name === "windows" ? new WindowsDshRuntime(root, "dsh-next") : undefined);
+    manager && platform.name === "windows" ? new WindowsDshRuntime(root, "dsh-next") : undefined,
+    manager && platform.name === "windows" ? new WindowsDshRuntime(root, "antigravity") : undefined);
   // Stop input first; serve finishes its current request before close drains jobs.
   const shutdown = () => { service.stopAccepting(); process.stdin.destroy(); };
   process.stdout.on("error", shutdown);

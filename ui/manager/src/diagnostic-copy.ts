@@ -28,6 +28,8 @@ const messages: Readonly<Record<string, string>> = {
   "DSH did not close normally within 15 seconds; no restart was attempted.": "DSH rc 未在 15 秒内正常退出，未尝试重启。",
   "DSH installation or process changed before launch; no restart was attempted.": "启动前 DSH rc 安装或进程已变化，未尝试重启。",
   "Open the main DSH application page (dsh-app://app/).": "请打开 DSH rc 主应用页面（dsh-app://app/）。",
+  "Apply a skin to start AntiGravity.": "应用皮肤时会自动启动 AntiGravity。",
+  "Open the main AntiGravity application window.": "请打开 AntiGravity 主应用窗口。",
   "An application background snapshot is being written.": "正在保存应用背景，请等待当前操作结束。",
   "Start the registered Claude Desktop application and open its Code page.": "请启动 Claude Desktop 并打开 Code 页面。",
   "In Claude, enable Developer → Enable Main Process Debugger manually, then retry.": "请在 Claude Desktop 的 Developer 菜单开启 Enable Main Process Debugger，然后刷新。",
@@ -455,9 +457,9 @@ const invalidSubjects: Readonly<Record<string, string>> = {
 };
 
 const packageRules: readonly [RegExp, (...parts: string[]) => string][] = [
-  [/^(DSH(?: rc| Next)?) normal shutdown could not start \(Windows error (\d+)\)\.$/, (application, code) => `无法开始正常退出 ${application === "DSH" ? "DSH rc" : application}（Windows 错误 ${code}）。`],
-  [/^(DSH(?: rc| Next)?) normal shutdown registration failed \(Windows error (\d+)\)\.$/, (application, code) => `${application === "DSH" ? "DSH rc" : application} 正常退出注册失败（Windows 错误 ${code}）。`],
-  [/^(DSH(?: rc| Next)?) did not accept normal shutdown \(Windows error (\d+)\); no restart was attempted\.$/, (application, code) => `${application === "DSH" ? "DSH rc" : application} 未接受正常退出请求（Windows 错误 ${code}），未尝试重启。`],
+  [/^(DSH(?: rc| Next)?|AntiGravity) normal shutdown could not start \(Windows error (\d+)\)\.$/, (application, code) => `无法开始正常退出 ${application === "DSH" ? "DSH rc" : application}（Windows 错误 ${code}）。`],
+  [/^(DSH(?: rc| Next)?|AntiGravity) normal shutdown registration failed \(Windows error (\d+)\)\.$/, (application, code) => `${application === "DSH" ? "DSH rc" : application} 正常退出注册失败（Windows 错误 ${code}）。`],
+  [/^(DSH(?: rc| Next)?|AntiGravity) did not accept normal shutdown \(Windows error (\d+)\); no restart was attempted\.$/, (application, code) => `${application === "DSH" ? "DSH rc" : application} 未接受正常退出请求（Windows 错误 ${code}），未尝试重启。`],
   [/^Desktop video codec is not supported: (.+)\.$/, codec => `不支持桌面视频编码：${codec}。`],
   [/^Desktop video decode\/playback failed \((.+)\): (.+)$/, (codec, reason) => `桌面视频解码或播放失败（${codec}）：${reason}`],
   [/^(\d+) journal entries could not be read safely\.$/, count => `${count} 条操作记录无法安全读取。`],
@@ -585,7 +587,7 @@ const fileActions: Readonly<Record<string, string>> = {
 // matched exactly and never have their application-like substrings rewritten.
 const diagnosticApplications = [
   ["DSH", "DSH rc"], ["DSH rc", "DSH rc"], ["DSH Next", "DSH Next"],
-  ["Claude", "Claude Desktop"], ["Claude Desktop", "Claude Desktop"],
+  ["Claude", "Claude Desktop"], ["Claude Desktop", "Claude Desktop"], ["AntiGravity", "AntiGravity"],
 ] as const;
 const applicationDiagnostics = new Map<string, { english: string; chinese: string }>();
 for (const [template, translated] of Object.entries(appearanceMessages)) {
@@ -598,7 +600,7 @@ for (const [template, translated] of Object.entries(appearanceMessages)) {
 }
 for (const [message, translated] of Object.entries(messages)) {
   if (!message.includes("DSH")) continue;
-  for (const [backendName, displayName] of diagnosticApplications.slice(0, 3)) {
+  for (const [backendName, displayName] of diagnosticApplications.filter(([name]) => name.startsWith("DSH") || name === "AntiGravity")) {
     applicationDiagnostics.set(message.replaceAll("DSH", backendName), {
       english: message.replaceAll("DSH", displayName),
       chinese: translated.replaceAll("DSH rc", displayName),

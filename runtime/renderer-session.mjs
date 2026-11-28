@@ -241,6 +241,14 @@ export function operationUiExpression(action, token, state = "loading", message 
 }
 
 
+export async function setMediaFileInput(session, objectId, mediaFilePath) {
+  try {
+    await session.send("DOM.setFileInputFiles", { files: [mediaFilePath], objectId });
+  } finally {
+    await session.send("Runtime.releaseObject", { objectId }).catch(() => {});
+  }
+}
+
 export async function bindMediaFileToSession(session, loadedPayload, timeoutMs = 10000) {
   if (!loadedPayload?.mediaFilePath) return true;
   const deadline = Date.now() + timeoutMs;
@@ -263,14 +271,7 @@ export async function bindMediaFileToSession(session, loadedPayload, timeoutMs =
       await new Promise((resolve) => setTimeout(resolve, 50));
       continue;
     }
-    try {
-      await session.send("DOM.setFileInputFiles", {
-        files: [loadedPayload.mediaFilePath],
-        objectId,
-      });
-    } finally {
-      await session.send("Runtime.releaseObject", { objectId }).catch(() => {});
-    }
+    await setMediaFileInput(session, objectId, loadedPayload.mediaFilePath);
     const bound = await session.evaluate(`(() => {
       const state = window.__CODEX_DREAM_SKIN_STATE__;
       return state?.revision === ${revision} && Boolean(state.bindMediaFile?.());

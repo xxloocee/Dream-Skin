@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)][ValidateSet('inventory', 'prepare')][string]$Action,
-  [ValidateSet('dsh', 'dsh-next')][string]$Target = 'dsh',
+  [ValidateSet('dsh', 'dsh-next', 'antigravity')][string]$Target = 'dsh',
   [string]$ExpectedExecutable = '',
   [int]$ExpectedProcessId = 0,
   [string]$ExpectedStartTime = '0'
@@ -8,12 +8,16 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$executableName = if ($Target -eq 'dsh-next') { 'DSH NEXT.exe' } else { 'DeepSeek Harness.exe' }
-$registrationPattern = if ($Target -eq 'dsh-next') { '^DSH NEXT(?:\s+\d.*)?$' } else { '^DeepSeek Harness(?:\s+\d.*)?$' }
-$label = if ($Target -eq 'dsh-next') { 'DSH Next' } else { 'DSH rc' }
+$executableName = if ($Target -eq 'antigravity') { 'Antigravity.exe' } elseif ($Target -eq 'dsh-next') { 'DSH NEXT.exe' } else { 'DeepSeek Harness.exe' }
+$registrationPattern = if ($Target -eq 'antigravity') { '^Antigravity(?:\s+\d.*)?$' } elseif ($Target -eq 'dsh-next') { '^DSH NEXT(?:\s+\d.*)?$' } else { '^DeepSeek Harness(?:\s+\d.*)?$' }
+$label = if ($Target -eq 'antigravity') { 'AntiGravity' } elseif ($Target -eq 'dsh-next') { 'DSH Next' } else { 'DSH rc' }
 
 function Get-DshInventory {
   $paths = @()
+  if ($Target -eq 'antigravity') {
+    $paths += Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'
+    $paths += Join-Path $env:ProgramFiles 'Antigravity\Antigravity.exe'
+  }
   foreach ($key in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
     foreach ($registration in @(Get-ItemProperty -Path $key -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $registrationPattern })) {
       if ($registration.InstallLocation) { $paths += Join-Path $registration.InstallLocation $executableName }

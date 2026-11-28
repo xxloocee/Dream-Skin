@@ -26,6 +26,7 @@ import { ApplicationTargets, applicationNames } from "./ApplicationTarget";
 import type { ApplicationTarget } from "./ApplicationTarget";
 import { AppearancePanel } from "./ClaudeAppearancePanel";
 import { useAppearance } from "./useClaudeAppearance";
+import { NativeAppearanceContext } from "./NativeAppearance";
 import { LayoutGridIcon, CompassIcon, ImageIcon, SlidersIcon, PackageIcon, DownloadIcon, TrashIcon, SearchIcon, InfoIcon, XIcon } from "./Icons";
 import dreamSkinLogo from "../../../assets/branding/dream-skin.svg?raw";
 import "./style.css";
@@ -206,20 +207,22 @@ function App() {
   const claude = useAppearance("claude", client, hello, details, onNotice);
   const dsh = useAppearance("dsh", client, hello, details, onNotice);
   const dshNext = useAppearance("dsh-next", client, hello, details, onNotice);
-  const appearances = { claude, dsh, "dsh-next": dshNext };
+  const antigravity = useAppearance("antigravity", client, hello, details, onNotice);
+  const appearances = { claude, dsh, "dsh-next": dshNext, antigravity };
   const appearance = appearances[application === "codex" ? "claude" : application];
   const appearanceTheme = appearance.theme;
 
-  const [startupBusy, setStartupBusy] = useState({ codex: false, claude: false, dsh: false, "dsh-next": false });
+  const [startupBusy, setStartupBusy] = useState({ codex: false, claude: false, dsh: false, "dsh-next": false, antigravity: false });
   const onCodexStartupBusy = useCallback((value: boolean) => setStartupBusy(previous => ({ ...previous, codex: value })), []);
   const onClaudeStartupBusy = useCallback((value: boolean) => setStartupBusy(previous => ({ ...previous, claude: value })), []);
   const onDshStartupBusy = useCallback((value: boolean) => setStartupBusy(previous => ({ ...previous, dsh: value })), []);
   const onDshNextStartupBusy = useCallback((value: boolean) => setStartupBusy(previous => ({ ...previous, "dsh-next": value })), []);
-  const appearanceStartupBusy = { claude: onClaudeStartupBusy, dsh: onDshStartupBusy, "dsh-next": onDshNextStartupBusy };
+  const onAntigravityStartupBusy = useCallback((value: boolean) => setStartupBusy(previous => ({ ...previous, antigravity: value })), []);
+  const appearanceStartupBusy = { claude: onClaudeStartupBusy, dsh: onDshStartupBusy, "dsh-next": onDshNextStartupBusy, antigravity: onAntigravityStartupBusy };
 
   const codexBusy = codexOperationBusy || !operationError && pendingOperation(operation);
   const libraryOperationBusy = !operationError && pendingOperation(operation) && (operation!.method.startsWith("themes.") || operation!.method === "library.recover");
-  const operationBusy = (application === "codex" ? codexBusy : appearance.busy) || startupBusy[application];
+  const operationBusy = (application === "codex" ? codexBusy : appearance.busy || application === "antigravity" && codexOperationBusy) || startupBusy[application];
   const sharedBusy = fileBusy || importBusy || updateBusy || maintenanceBusy;
   const libraryBusy = sharedBusy || codexBusy;
   const onImportBusy = useCallback((value: boolean) => setImportBusy(value), []);
@@ -494,13 +497,18 @@ function App() {
   async function saveTheme(patch: ThemePatch, copyName: string | null, applyAfter: boolean) {
     if (!client || !hello || !connected.current) throw new UiMessageError(uiMessage("管理器连接已关闭，请重新连接；已接受的操作不会自动重试。"));
     if (!details) throw new UiMessageError(uiMessage("选择主题"));
-    if (codexOperationBusy) throw new UiMessageError(uiMessage("请等待当前操作结束。"));
     const source = details, selection = selectionSequence.current, target = application, id = `${hello.backendSessionId}:${crypto.randomUUID()}`;
-    setOperationBusy(true); setOperationError(""); setLibraryNotice("");
+    const { parameters, ...metadata } = patch;
+    const libraryPatch = target === "antigravity" ? metadata : patch;
+    const writesLibrary = copyName !== null || Object.keys(libraryPatch).length > 0;
+    if (writesLibrary && codexOperationBusy) throw new UiMessageError(uiMessage("请等待当前操作结束。"));
+    if (writesLibrary) { setOperationBusy(true); setOperationError(""); }
+    setLibraryNotice("");
     let saved = false;
+    let savedTheme = { ref: source.ref, revision: source.revision };
     try {
       let refresh: ApplyRefresh | undefined;
-      if (copyName === null && !applyAfter) {
+      if (target === "codex" && copyName === null && !applyAfter) {
         const current = snapshot;
         if (current?.runtime?.activeRevision && current.engine.runtimeSessionId && current.desired.paused === false && current.engine.health === "healthy" &&
             current.desired.theme?.source === source.ref.source && current.desired.theme.id === source.ref.id) {
@@ -511,40 +519,65 @@ function App() {
         }
       }
       if (!mounted.current) return;
-      let value = await submitOperation(id, () => copyName !== null
-        ? client.call("themes.copy", { operationId: id, theme: source.ref, expectedRevision: source.revision, patch, name: copyName })
-        : client.call("themes.update", { operationId: id, theme: source.ref, expectedRevision: source.revision, patch }));
-      const deadline = Date.now() + 180000;
-      while (pendingOperation(value)) {
-        await new Promise<void>(resolve => window.setTimeout(resolve, 1000));
+      if (writesLibrary) {
+        let value = await submitOperation(id, () => copyName !== null
+          ? client.call("themes.copy", { operationId: id, theme: source.ref, expectedRevision: source.revision, patch: libraryPatch, name: copyName })
+          : client.call("themes.update", { operationId: id, theme: source.ref, expectedRevision: source.revision, patch: libraryPatch }));
+        const deadline = Date.now() + 180000;
+        while (pendingOperation(value)) {
+          await new Promise<void>(resolve => window.setTimeout(resolve, 1000));
+          if (!mounted.current) return;
+          if (Date.now() >= deadline) throw new UiMessageError(uiMessage("保存仍在处理，请先查询操作结果；不会自动继续应用。"));
+          value = await client.call("operations.get", { operationId: id });
+          setOperation(value);
+        }
         if (!mounted.current) return;
-        if (Date.now() >= deadline) throw new UiMessageError(uiMessage("保存仍在处理，请先查询操作结果；不会自动继续应用。"));
-        value = await client.call("operations.get", { operationId: id });
-        setOperation(value);
+        if (value.state !== "succeeded" || !value.resultTheme || !value.resultRevision) throw new UiMessageError(value.error ? diagnosticMessage(value.error) : uiMessage("保存结果待核对，草稿已保留。"));
+        savedTheme = { ref: value.resultTheme, revision: value.resultRevision };
+        saved = true;
+        if (target === "antigravity" && selectionSequence.current === selection && applicationContext.current.application === target) {
+          const updated = { ...source, ...metadata, ...savedTheme };
+          setDetails(updated);
+          setThemes(previous => previous.map(theme => identity(theme) === identity(source) ? updated : theme));
+        }
       }
-      if (!mounted.current) return;
-      if (value.state !== "succeeded" || !value.resultTheme || !value.resultRevision) throw new UiMessageError(value.error ? diagnosticMessage(value.error) : uiMessage("保存结果待核对，草稿已保留。"));
+      if (target === "antigravity") {
+        const current = antigravity.snapshot;
+        const isCurrent = current?.connection === "connected" && current.renderer === "applied" && !current.paused &&
+          current.theme?.source === savedTheme.ref.source && current.theme.id === savedTheme.ref.id && current.themeRevision === savedTheme.revision;
+        if (parameters && Object.keys(parameters).length) await antigravity.saveForTheme(savedTheme, parameters);
+        saved = true;
+        if (applyAfter && !isCurrent) await applyTarget(savedTheme.ref, savedTheme.revision, target, { ...antigravity.theme!.storedParameters, ...parameters });
+        setLibraryNotice(uiMessage("主题已保存。"));
+        return;
+      }
       saved = true;
       setLibraryNotice(uiMessage(applyAfter ? "主题已保存，正在准备应用；启动或重启时仍须确认。" : "主题已保存到主题库，当前 Codex 外观未切换。"));
-      setRefreshingEditor(selection);
-      void client.call("themes.get", { theme: value.resultTheme }).then(current => {
-        if (!mounted.current || selectionSequence.current !== selection || applicationContext.current.application !== target) return;
-        setSelected(identity(current)); setDetails(current);
-        setThemes(previous => {
-          const values = previous.map(theme => identity(theme) === identity(current) ? current : theme);
-          return values.some(theme => identity(theme) === identity(current)) ? values : [...values, current];
-        });
-      }).catch(error => { if (mounted.current && selectionSequence.current === selection && applicationContext.current.application === target) setError(message(error)); })
-        .finally(() => { if (mounted.current) setRefreshingEditor(previous => previous === selection ? null : previous); });
       if ((applyAfter || refresh) && mounted.current) {
-        await startApply(value.resultTheme, value.resultRevision, applyAfter ? undefined : refresh);
+        await startApply(savedTheme.ref, savedTheme.revision, applyAfter ? undefined : refresh);
         setLibraryNotice(uiMessage(applyAfter ? "主题已保存，正在准备应用；启动或重启时仍须确认。" : "主题已保存，正在刷新当前皮肤。"));
       }
     } catch (error) {
       const reason = saved ? uiMessage("主题已保存，后续操作未完成：", undefined, { after: message(error) }) : message(error);
-      if (mounted.current) setOperationError(reason);
+      if (mounted.current && writesLibrary) setOperationError(reason);
       throw new UiMessageError(reason);
-    } finally { if (mounted.current) setOperationBusy(false); }
+    } finally {
+      if (mounted.current) {
+        if (writesLibrary) setOperationBusy(false);
+        if (saved && writesLibrary) {
+          setRefreshingEditor(selection);
+          void client.call("themes.get", { theme: savedTheme.ref }).then(current => {
+            if (!mounted.current || selectionSequence.current !== selection || applicationContext.current.application !== target) return;
+            setSelected(identity(current)); setDetails(current);
+            setThemes(previous => {
+              const values = previous.map(theme => identity(theme) === identity(current) ? current : theme);
+              return values.some(theme => identity(theme) === identity(current)) ? values : [...values, current];
+            });
+          }).catch(error => { if (mounted.current && selectionSequence.current === selection && applicationContext.current.application === target) setError(message(error)); })
+            .finally(() => { if (mounted.current) setRefreshingEditor(previous => previous === selection ? null : previous); });
+        }
+      }
+    }
   }
 
   async function confirm(accepted: boolean) {
@@ -570,7 +603,7 @@ function App() {
   }
 
   async function controlAppearance(method: AppearanceMutationMethod) {
-    const target = method.startsWith("dsh-next.") ? "dsh-next" : method.startsWith("dsh.") ? "dsh" : "claude", controller = appearances[target];
+    const target = method.startsWith("antigravity.") ? "antigravity" : method.startsWith("dsh-next.") ? "dsh-next" : method.startsWith("dsh.") ? "dsh" : "claude", controller = appearances[target];
     try { await controller.run(method); } catch (error) { setFeedback(message(error)); }
   }
 
@@ -628,7 +661,7 @@ function App() {
     setFileBusy(true); setLibraryNotice("");
     try {
       if (action === "files.saveOriginal" || action === "files.exportPackage") {
-        const result = await client.call(action, { theme: selectedTheme.ref, revision: selectedTheme.revision });
+        const result = await client.call(action, { theme: selectedTheme.ref, revision: selectedTheme.revision, ...(action === "files.exportPackage" && application === "antigravity" ? { application: "antigravity" as const } : {}) });
         if (mounted.current) setLibraryNotice(uiMessage(result.saved ? (action === "files.exportPackage" ? "主题包已导出。" : "原始素材已保存。") : "已取消保存。"));
       } else {
         const result = await client.call(action, { theme: selectedTheme.ref, revision: selectedTheme.revision });
@@ -738,6 +771,7 @@ function App() {
 
   return (
     <LanguageContext.Provider value={language}>
+      <NativeAppearanceContext.Provider value={{ claude: claude.snapshot?.nativeAppearance, dsh: dsh.snapshot?.nativeAppearance, "dsh-next": dshNext.snapshot?.nativeAppearance, antigravity: antigravity.snapshot?.nativeAppearance }}>
       <div className="app" data-ui-style={uiStyle}>
         <div className="ambient-canvas" aria-hidden="true">
           <div className="ambient-orb orb-primary" />
@@ -861,6 +895,7 @@ function App() {
                 claude: !!hello && !disconnected && !claude.statusError && claude.snapshot?.connection === "connected" && claude.snapshot.renderer === "applied" && !claude.snapshot.paused,
                 dsh: !!hello && !disconnected && !dsh.statusError && dsh.snapshot?.connection === "connected" && dsh.snapshot.renderer === "applied" && !dsh.snapshot.paused,
                 "dsh-next": !!hello && !disconnected && !dshNext.statusError && dshNext.snapshot?.connection === "connected" && dshNext.snapshot.renderer === "applied" && !dshNext.snapshot.paused,
+                antigravity: !!hello && !disconnected && !antigravity.statusError && antigravity.snapshot?.connection === "connected" && antigravity.snapshot.renderer === "applied" && !antigravity.snapshot.paused,
               }}
               version={hello?.versions.application}
               upgradeAvailable={runtimeUpgradeReady}
@@ -946,6 +981,7 @@ function App() {
                       <PackagePanel
                         client={client}
                         hello={hello}
+                        application={application}
                         busy={busy || libraryBusy}
                         visible={page === "import" && importMode === "package"}
                         onBusy={onImportBusy}
@@ -1065,6 +1101,7 @@ function App() {
                     claude.snapshot?.theme ?? null,
                     dsh.snapshot?.theme ?? null,
                     dshNext.snapshot?.theme ?? null,
+                    antigravity.snapshot?.theme ?? null,
                   ]}
                   application={application}
                   canApply={hello.capabilities.methods.includes(application === "codex" ? "skin.apply" : `${application}.apply`)}
@@ -1189,12 +1226,12 @@ function App() {
                       theme={appearanceTheme}
                       client={client}
                       visible={page === "settings"}
-                      busy={busy || !hello}
-                      canApply={false}
+                      busy={busy || !hello || refreshingEditor === selectionSequence.current}
+                      canApply={application === "antigravity" && appearance.supported}
                       application={application}
                       onDirty={onDirty}
                       onNotice={onNotice}
-                      onSave={async patch => {
+                      onSave={application === "antigravity" ? saveTheme : async patch => {
                         await appearance.save(patch.parameters ?? {});
                       }}
                     />
@@ -1224,7 +1261,7 @@ function App() {
                       hello={hello}
                       info={desktopInfo}
                       onInfo={onDesktopInfo}
-                      disabled={codexBusy || claude.busy || dsh.busy || dshNext.busy || Object.values(startupBusy).some(Boolean) || fileBusy || importBusy || updateBusy}
+                      disabled={codexBusy || claude.busy || dsh.busy || dshNext.busy || antigravity.busy || Object.values(startupBusy).some(Boolean) || fileBusy || importBusy || updateBusy}
                       onBusy={onMaintenanceBusy}
                       onConsole={() => { setUtility(null); goPage("console"); }}
                     />
@@ -1237,7 +1274,7 @@ function App() {
                       client={client}
                       session={hello.backendSessionId}
                       checkRequest={updateCheck}
-                      disabled={codexBusy || claude.busy || dsh.busy || dshNext.busy || Object.values(startupBusy).some(Boolean) || fileBusy || importBusy || maintenanceBusy}
+                      disabled={codexBusy || claude.busy || dsh.busy || dshNext.busy || antigravity.busy || Object.values(startupBusy).some(Boolean) || fileBusy || importBusy || maintenanceBusy}
                       onBusy={onUpdateBusy}
                       onAvailable={onUpdateAvailable}
                     />
@@ -1305,6 +1342,7 @@ function App() {
           </div>
         </main>
       </div>
+      </NativeAppearanceContext.Provider>
     </LanguageContext.Provider>
   );
 }

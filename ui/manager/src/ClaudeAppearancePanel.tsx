@@ -40,7 +40,7 @@ export function AppearancePanel({
   onEdit(): void;
   onApply(): void;
   onOriginal(action: "files.saveOriginal" | "files.playOriginal" | "files.exportPackage"): void;
-  onControl(method: Exclude<AppearanceMutationMethod, "claude.apply" | "dsh.apply" | "dsh-next.apply">): void;
+  onControl(method: Exclude<AppearanceMutationMethod, "claude.apply" | "dsh.apply" | "dsh-next.apply" | "antigravity.apply">): void;
   onRefresh(): void;
   onQuickSave?: ((parameters: Partial<ThemeParameters>) => Promise<void>) | undefined;
   onStartupBusy(value: boolean): void;
@@ -78,7 +78,7 @@ export function AppearancePanel({
         notice: (
           <>
             {snapshot?.diagnostics
-              .filter(item => target === "claude" || !["NOT_RUNNING", "DEBUGGER_REQUIRED", "DEBUGGER_UNVERIFIED"].some(code => item.code === `${target === "dsh-next" ? "DSH_NEXT" : "DSH"}_${code}`))
+              .filter(item => target === "claude" || !["NOT_RUNNING", "DEBUGGER_REQUIRED", "DEBUGGER_UNVERIFIED"].some(code => item.code === `${target === "antigravity" ? "ANTIGRAVITY" : target === "dsh-next" ? "DSH_NEXT" : "DSH"}_${code}`))
               .map((item, index) => (
                 <p className="notice" role="status" key={index}>{msg(diagnosticMessage(item))}</p>
               ))}

@@ -88,6 +88,7 @@ Dream Skin 拥有现代化的可视化控制台，内置多套界面风格，支
 | **Codex** | ✅ | ✅ | 直接启动即可，管理器自动建立注入连接 |
 | **Claude Desktop**<br>(Code 页面) | ✅ | 规划中 | 需在 Claude 中开启 `Developer → Enable Main Process Debugger` |
 | **DSH rc / Next** | ✅ | 规划中 | 自动识别版本与连接，应用时按需接管调试通道 |
+| **AntiGravity** | ✅ | 规划中 | 应用时自动连接，必要时重启以开启调试通道 |
 
 > 平台详细说明参见：[Windows 运行时与故障排查](windows/README.md) · [macOS 使用说明](macos/GUI使用说明.md)
 

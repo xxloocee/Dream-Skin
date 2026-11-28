@@ -32,6 +32,11 @@ namespace DreamSkin.SharedHost
             sessionRoot = Path.Combine(Path.GetTempPath(), "DreamSkin-manager-" + Guid.NewGuid().ToString("N"));
             mediaDirectory = Path.Combine(sessionRoot, "media"); Directory.CreateDirectory(mediaDirectory);
             var content = new Grid(); content.Children.Add(view); Content = content;
+            // Moving the top-level window does not necessarily trigger HwndHost layout.
+            // Run WebView2's existing position sync so native popups use the current origin.
+            LocationChanged += (sender, args) => {
+                if (!closed && view.CoreWebView2 != null) view.UpdateWindowPos();
+            };
             Loaded += async (sender, args) => {
                 try
                 {
@@ -41,6 +46,7 @@ namespace DreamSkin.SharedHost
                     var environment = await CoreWebView2Environment.CreateAsync(null, profile);
                     if (closed) return;
                     await view.EnsureCoreWebView2Async(environment); if (closed) return;
+                    view.UpdateWindowPos();
                     videoPreview = new VideoPreviewDecoder(environment, content);
                     var web = view.CoreWebView2;
                     web.Settings.AreDevToolsEnabled = false; web.Settings.AreDefaultContextMenusEnabled = false;

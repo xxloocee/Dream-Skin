@@ -1,7 +1,8 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { unlink } from "node:fs/promises";
-import { ContractError } from "../contracts/manager.mjs";
+import { ContractError, record } from "../contracts/manager.mjs";
+import type { AppearanceParameters, AppearanceTarget } from "../contracts/manager.mjs";
 import { fileBytes, leaf, MAX_MEDIA_BYTES, optionalBytes, sha256 } from "./local-files.mjs";
 import type { LocalTheme } from "./ports/platform.mjs";
 import { themeDetails } from "./theme-model.mjs";
@@ -15,13 +16,20 @@ import { MAX_PACKAGE_BYTES } from "./package-zip.mjs";
 export class NativeFiles {
   private readonly files = new Set<string>();
   constructor(private readonly directory: string) {}
-  async exportPackage(local: LocalTheme, revision: string, validation: PackageValidation) {
+  async exportPackage(local: LocalTheme, revision: string, validation: PackageValidation,
+    appearance?: { application: AppearanceTarget; parameters: Partial<AppearanceParameters> }) {
     if ((await themeDetails(local)).revision !== revision) throw new ContractError("THEME_CHANGED", "Refresh before exporting this theme.");
     const media = await fileBytes(local.mediaPath, local.mediaRoot, MAX_MEDIA_BYTES);
     const css = local.cssPath ? await optionalBytes(local.cssPath, local.mediaRoot, 256 * 1024) : null;
     const license = await optionalBytes(path.join(local.mediaRoot, "LICENSE.txt"), local.mediaRoot, 65536);
     if (sha256([...local.revisionInputs, media, css ?? new Uint8Array()]) !== revision) throw new ContractError("THEME_CHANGED", "The background no longer belongs to this revision.");
-    const bytes = await encodeThemePackage(local.config, media, path.extname(local.mediaPath).toLowerCase(), css, license, validation);
+    let config = local.config;
+    if (appearance) {
+      const applications = record(config.applications) ? config.applications : {};
+      const current = applications[appearance.application];
+      config = { ...config, applications: { ...applications, [appearance.application]: { ...(record(current) ? current : {}), ...appearance.parameters } } };
+    }
+    const bytes = await encodeThemePackage(config, media, path.extname(local.mediaPath).toLowerCase(), css, license, validation);
     const same = (a: Uint8Array | null, b: Uint8Array | null) => a === null ? b === null : b !== null && Buffer.from(a).equals(b);
     if ((await themeDetails(local)).revision !== revision || !same(media, await fileBytes(local.mediaPath, local.mediaRoot, MAX_MEDIA_BYTES)) ||
         !same(css, local.cssPath ? await optionalBytes(local.cssPath, local.mediaRoot, 256 * 1024) : null) ||
