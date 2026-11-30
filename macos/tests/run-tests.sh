@@ -124,7 +124,9 @@ fi
 # home and every task-route ambient background that way (#221).
 "$NODE" "$ROOT/tests/runtime-css-nested-has.test.mjs"
 
-"$NODE" "$ROOT/scripts/injector.mjs" --check-payload >/dev/null
+# Empty user state intentionally has no selected theme. Validate a bundled
+# payload without relying on a default theme in the runner's home directory.
+"$NODE" "$ROOT/scripts/injector.mjs" --check-payload --theme-dir "$ROOT/presets/preset-gothic-void-crusade" >/dev/null
 "$NODE" "$ROOT/tests/image-metadata.test.mjs"
 "$NODE" "$ROOT/tests/injector-bootstrap.test.mjs"
 "$NODE" "$ROOT/tests/window-readiness.test.mjs"
