@@ -282,7 +282,8 @@ ${native}
         const captured = await call("CaptureFailureOwner");
         const owner = captured.result.owner;
         assert.ok(owner);
-        assert.equal(owner.files[0].path, path.join(active, "theme.json"));
+        // Windows runners may expose the temp directory through an 8.3 alias.
+        assert.equal(await fs.realpath(owner.files[0].path), await fs.realpath(path.join(active, "theme.json")));
         assert.equal(typeof owner.files[0].modified, "string");
         assert.deepEqual(captured.events, []);
         const busyCapture = await call("CaptureFailureOwner", null, true);
