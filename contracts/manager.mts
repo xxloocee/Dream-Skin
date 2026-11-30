@@ -14,7 +14,7 @@ export const COMMUNITY_METHODS = ["community.list", "community.local", "communit
 export const UPDATE_METHODS = ["updates.check", "updates.install", "updates.get", "updates.openRelease", "updates.quit"] as const;
 export const DESKTOP_METHODS = ["desktop.get", "desktop.open", "desktop.language", "desktop.login", "desktop.intents", "desktop.notifyUpdate"] as const;
 export const MAINTENANCE_METHODS = ["maintenance.inspect", "maintenance.prepare", "maintenance.execute", "maintenance.get"] as const;
-export const RECOVERY_METHODS = ["themes.delete", "library.recovery.list", "library.recover"] as const;
+export const RECOVERY_METHODS = ["themes.delete", "themes.deletePresets", "themes.restorePresets", "library.recovery.list", "library.recover"] as const;
 export const RUNTIME_METHODS = ["skin.pause", "skin.resume", "skin.reset", "skin.restore", "runtime.repair", "runtime.upgrade"] as const;
 export const STARTUP_METHODS = ["startup.get", "startup.update"] as const;
 export const CLAUDE_METHODS = ["claude.status", "claude.apply", "claude.pause", "claude.resume", "claude.reset", "claude.restore", "claude.operations.get", "claude.parameters.get", "claude.parameters.update", "claude.startup.get", "claude.startup.update"] as const;
@@ -330,6 +330,8 @@ export interface MethodMap {
   "themes.importPackage": { params: ThemePackageCommand["params"]; result: OperationSnapshot };
   "files.exportPackage": { params: { theme: ThemeRef; revision: string; application?: AppearanceTarget }; result: { cancelled: boolean; saved: boolean } };
   "themes.delete": { params: ThemeDeleteCommand["params"]; result: OperationSnapshot };
+  "themes.restorePresets": { params: Record<string, never>; result: { restored: number } };
+  "themes.deletePresets": { params: { ids: string[] }; result: { deleted: number } };
   "library.recovery.list": { params: Record<string, never>; result: RecoveryPage };
   "library.recover": { params: LibraryRecoveryCommand["params"]; result: OperationSnapshot };
   "operations.get": { params: { operationId: string }; result: OperationSnapshot };
@@ -572,7 +574,12 @@ export function parseRequest(value: unknown): ManagerRequest {
       fields(params, ["operationId"]);
       if (!validOperationId(params.operationId)) throw new ContractError("INVALID_REQUEST", "Invalid maintenance identity.");
       break;
-    case "system.hello": case "status.get": case "library.recovery.list": case "events.subscribe": case "events.unsubscribe": case "session.close": fields(params, []); break;
+    case "themes.deletePresets":
+      fields(params, ["ids"]);
+      if (!Array.isArray(params.ids)) throw new ContractError("INVALID_REQUEST", "Invalid preset identities.");
+      for (const id of params.ids) parseThemeRef({ source: "preset", id });
+      break;
+    case "system.hello": case "status.get": case "themes.restorePresets": case "library.recovery.list": case "events.subscribe": case "events.unsubscribe": case "session.close": fields(params, []); break;
     case "library.recover":
       fields(params, ["operationId", "transactionId", "expectedRevision", "action"]);
       if (!validOperationId(params.operationId) || !validOperationId(params.transactionId) || params.operationId === params.transactionId ||

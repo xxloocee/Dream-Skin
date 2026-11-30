@@ -32,6 +32,16 @@ export class PlatformLibrary implements LibraryPort {
     return challenge as unknown as LibraryChallenge;
   }
   async executeConfirmed(command: ConfirmedLibraryCommand, fingerprint: string): Promise<LibraryOutcome> { return this.invoke(command, undefined, fingerprint); }
+  async restorePresets(): Promise<{ restored: number }> {
+    const value = await this.call({ action: "restorePresets" }, 45000, true); this.rejectError(value);
+    if (!Number.isSafeInteger(value.restored) || (value.restored as number) < 0) throw new ContractError("BACKEND_UNAVAILABLE", "Invalid preset restoration result.");
+    return { restored: value.restored as number };
+  }
+  async deletePresets(ids: string[]): Promise<{ deleted: number }> {
+    const value = await this.call({ action: "deletePresets", ids }, 45000, true); this.rejectError(value);
+    if (!Number.isSafeInteger(value.deleted) || (value.deleted as number) < 0) throw new ContractError("BACKEND_UNAVAILABLE", "Invalid preset deletion result.");
+    return { deleted: value.deleted as number };
+  }
   async recoveries(): Promise<RecoveryPage> {
     const value = await this.call({ action: "recoveries" }, 180000, true); this.rejectError(value);
     if (!Array.isArray(value.entries) || value.entries.length > 4096 || !Array.isArray(value.warnings)) throw new ContractError("BACKEND_UNAVAILABLE", "Invalid recovery list.");
@@ -54,6 +64,11 @@ export class PlatformLibrary implements LibraryPort {
   }
   private async call(payload: Record<string, unknown>, timeout: number, ephemeral = false): Promise<Record<string, unknown>> {
     const windows = process.platform === "win32";
+    const command = record(payload.command) ? payload.command : null;
+    const presetMarkers = payload.action === "deletePresets" || payload.action === "restorePresets" ||
+      (payload.action === undefined || payload.action === "propose") && command?.method === "themes.delete" &&
+      record(command.params) && record(command.params.theme) && command.params.theme.source === "preset";
+    const lockScope = presetMarkers ? "PresetMarkers" : "Operation";
     const directory = path.join(this.state, "manager-operations", "library-requests"); await privateDirectory(directory);
     const request = path.join(directory, randomUUID() + ".json");
     await durableJson(request, directory, { schemaVersion: 1, ...payload }, true);
@@ -62,7 +77,7 @@ export class PlatformLibrary implements LibraryPort {
     const system = process.env.SystemRoot;
     if (windows && (!system || !path.isAbsolute(system))) throw new ContractError("BACKEND_UNAVAILABLE", "Windows system directory is unavailable.");
     const executable = windows ? path.join(system!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "/bin/bash";
-    const args = windows ? await powerShellArgs(this.root, script, ["-ApplicationRoot", this.root, "-RequestPath", request]) : [script, this.root, request];
+    const args = windows ? await powerShellArgs(this.root, script, ["-ApplicationRoot", this.root, "-RequestPath", request, "-LockScope", lockScope]) : [script, this.root, request, lockScope];
     let completed = ephemeral;
     try {
       const result = await transactionProcess(executable, args, timeout, true);

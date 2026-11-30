@@ -104,9 +104,7 @@ codex_is_running && fail "Close Codex before installation so config.toml cannot 
 seed_bundled_presets
 manager_switch_args=()
 [ -z "$MANAGER_LOCK" ] || manager_switch_args=(--lock-token "$MANAGER_LOCK" --lock-owner "$MANAGER_LOCK_OWNER")
-if [ ! -f "$THEME_DIR/theme.json" ]; then
-  "$SCRIPT_DIR/switch-theme-macos.sh" --id preset-gothic-void-crusade --no-apply "${manager_switch_args[@]}" >/dev/null
-else
+if [ -f "$THEME_DIR/theme.json" ]; then
   # Re-stage official presets so metadata upgrades (e.g. the #183 appearance
   # pin) reach an active copy staged by an older engine.
   ACTIVE_THEME_ID="$("$NODE" -e '
@@ -120,14 +118,18 @@ process.stdout.write(/^preset-[A-Za-z0-9_-]{1,72}$/.test(id) ? id : "");
   fi
 fi
 [ -f "$CONFIG_PATH" ] || fail "Codex config not found: $CONFIG_PATH. Launch Codex once, close it, and rerun the installer."
-"$NODE" "$INJECTOR" --check-payload --theme-dir "$THEME_DIR" >/dev/null
-sync_appearance_pin
+if [ -f "$THEME_DIR/theme.json" ]; then
+  "$NODE" "$INJECTOR" --check-payload --theme-dir "$THEME_DIR" >/dev/null
+  sync_appearance_pin
+fi
 
 printf 'Dream Skin %s installed at %s for Codex %s using Dream Skin bundled Node.js %s.\n' \
   "$SKIN_VERSION" "$PROJECT_ROOT" "$CODEX_VERSION" "$NODE_VERSION"
 printf 'Open the Dream Skin manager to customize, apply or restore a theme.\n'
 printf 'Bundled presets are ready in your theme library — pick one in the Dream Skin manager.\n'
 
-if [ "$LAUNCH_AFTER_INSTALL" = "true" ]; then
-  "$SCRIPT_DIR/start-dream-skin-macos.sh" --port "$PORT" --prompt-restart
+if [ "$LAUNCH_AFTER_INSTALL" = "true" ] && [ -f "$THEME_DIR/theme.json" ]; then
+  start_args=(--port "$PORT" --prompt-restart)
+  [ -z "$MANAGER_LOCK" ] || start_args+=(--lock-token "$MANAGER_LOCK" --lock-owner "$MANAGER_LOCK_OWNER")
+  "$SCRIPT_DIR/start-dream-skin-macos.sh" "${start_args[@]}"
 fi

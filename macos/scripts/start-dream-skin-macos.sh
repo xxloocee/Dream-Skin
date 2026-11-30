@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 . "$(cd "$(dirname "$0")" && pwd -P)/common-macos.sh"
 assert_codex_user_environment || exit 1
+. "$SCRIPT_DIR/theme-switch-lock-macos.sh"
 OPERATION_TOKEN=""
 OPERATION_FINISHED="false"
 VERIFY_OUTPUT=""
@@ -31,7 +32,7 @@ record_start_exit() {
     "$OPERATION_TOKEN" 1500 >/dev/null 2>&1 || true
   printf 'ChatGPT Dream Skin: start failed at line %s (exit %s). See %s\n' "$line" "$code" "$START_ERROR_LOG" >&2
 }
-trap 'code=$?; record_start_exit "$code" "$LINENO"' EXIT
+trap 'code=$?; record_start_exit "$code" "$LINENO" || true; release_theme_switch_lock' EXIT
 
 cancel_start() {
   local message
@@ -62,6 +63,9 @@ THEME_STAGED="false"
 MANAGER_PRECONDITION=""
 MANAGER_APPLICATION_ROOT=""
 MANAGER_VERIFICATION_PATH=""
+CALLER_CLEARS_FAILURE="false"
+LOCK_TOKEN=""
+LOCK_OWNER="$PPID"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --port) PORT="${2:-}"; PORT_EXPLICIT="true"; shift 2 ;;
@@ -72,6 +76,9 @@ while [ "$#" -gt 0 ]; do
     --manager-precondition) MANAGER_PRECONDITION="${2:-}"; shift 2 ;;
     --manager-application-root) MANAGER_APPLICATION_ROOT="${2:-}"; shift 2 ;;
     --manager-verification-path) MANAGER_VERIFICATION_PATH="${2:-}"; shift 2 ;;
+    --caller-clears-failure) CALLER_CLEARS_FAILURE="true"; shift ;;
+    --lock-token) LOCK_TOKEN="${2:-}"; shift 2 ;;
+    --lock-owner) LOCK_OWNER="${2:-}"; shift 2 ;;
     *) fail "Unknown start argument: $1" ;;
   esac
 done
@@ -86,8 +93,16 @@ if [ -n "$MANAGER_VERIFICATION_PATH" ]; then
   [ -n "$MANAGER_APPLICATION_ROOT" ] && [ -n "$MANAGER_PRECONDITION" ] || fail "Verification output requires a manager start plan."
   assert_manager_verification_path "$MANAGER_VERIFICATION_PATH" || fail "Invalid manager verification output."
 fi
+# The foreground watcher execs below without a one-shot apply; its lifetime
+# must not retain a shell-owned publication lock.
 if [ "$FOREGROUND_INJECTOR" != "true" ]; then
-  OPERATION_TOKEN="$(new_operation_token)"
+  start_operation_token="$(new_operation_token)"
+  if [ -n "$LOCK_TOKEN" ]; then
+    assert_inherited_theme_switch_lock "$LOCK_TOKEN" "$LOCK_OWNER"
+  else
+    acquire_theme_switch_lock "$start_operation_token"
+  fi
+  OPERATION_TOKEN="$start_operation_token"
   write_operation_state applying "$(dreamskin_text applying_skin)" "$OPERATION_TOKEN" \
     || fail "Could not publish the apply operation state."
 fi
@@ -229,6 +244,17 @@ if [ "$verify_code" -ne 0 ]; then
   fi
 fi
 if [ "$verify_code" -ne 0 ]; then
+  if [ "$CALLER_CLEARS_FAILURE" = "true" ]; then
+    cleanup_verify_output
+    fail "Injection verification failed. The calling theme switch will remove the skin; see $INJECTOR_ERROR_LOG"
+  fi
+  # Inherited starts are cleared by the caller under its existing switch lock.
+  # Direct starts must stop reinjection and remove every window before stopping
+  # the watcher, including windows that passed the last one-shot application.
+  if [ -z "$MANAGER_PRECONDITION" ] && [ "$THEME_SWITCH_LOCK_OWNED" = "true" ]; then
+    /bin/bash "$SCRIPT_DIR/pause-dream-skin-macos.sh" --port "$PORT" --lock-token "$THEME_SWITCH_LOCK_TOKEN" >/dev/null \
+      || printf 'Warning: native panel cleanup failed after injection verification failed.\n' >&2
+  fi
   # Verify the PID/path/start-time tuple before changing state. If the watcher
   # cannot be stopped safely, preserve the state as evidence and fail closed.
   if ! stop_recorded_injector; then

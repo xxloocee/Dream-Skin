@@ -19,6 +19,8 @@ $source = $source.Replace(
   '(Split-Path -Parent $PSScriptRoot)',
   '''mock-skill-root'''
 )
+$source = $source.Replace('$ConfigPath = Join-Path $HOME ''.codex\config.toml''',
+  '$ConfigPath = Join-Path $StateRoot ''fixture-config.toml''')
 # Isolate the selected-theme child and optional animation references too.
 $source = $source.Replace('Join-Path $PSScriptRoot ''platform-theme.ps1''', "'mock-manager.ps1'")
 $source = $source.Replace('Join-Path $PSScriptRoot ''manager-platform.ps1''', "'mock-platform.ps1'")
@@ -47,6 +49,8 @@ $script:appearanceInstallCalls = 0
 $script:appearanceRestoreCalls = 0
 $script:codexStopped = $false
 $script:codexStarted = $false
+$script:nativeCleanupCalls = 0
+$script:paused = $false
 
 function Enter-DreamSkinOperationLock {
   param([int]$TimeoutMilliseconds)
@@ -83,10 +87,17 @@ function Get-DreamSkinThemePaths {
 }
 function Ensure-DreamSkinManagedDirectory { param([string]$Path, [string]$Root) }
 function Initialize-DreamSkinThemeStore {
-  param([string]$SkillRoot, [string]$StateRoot)
-  return Get-DreamSkinThemePaths -StateRoot $StateRoot
+  param([string]$SkillRoot, [string]$StateRoot, [switch]$PrepareOnly)
+  $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
+  New-Item -ItemType Directory -Path $paths.Active -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $paths.Active 'theme.json'), '{}')
+  return $paths
 }
 function Test-DreamSkinPaused { param([string]$StateRoot); return $false }
+function Invoke-DreamSkinLiveRemove { param([string]$StateRoot)
+  $script:nativeCleanupCalls += 1
+  return [pscustomobject]@{ Attempted = $true; Removed = $true }
+}
 function Test-DreamSkinPendingAppearanceTransaction { param([string]$BackupPath); return $false }
 function Read-DreamSkinState { param([string]$Path); return $null }
 function Get-DreamSkinCodexStatePathCandidate { param([object]$State); return $null }
@@ -131,7 +142,7 @@ function Start-DreamSkinCodex {
   return 909
 }
 function Stop-DreamSkinRecordedInjector { param([object]$State); return $true }
-function Set-DreamSkinPaused { param([bool]$Paused, [string]$StateRoot); return $true }
+function Set-DreamSkinPaused { param([bool]$Paused, [string]$StateRoot); $script:paused = $Paused; return $true }
 function Invoke-DreamSkinCodexWindowActivation { param([object]$Codex); return $true }
 function ConvertTo-DreamSkinProcessArgument { param([string]$Value); return $Value }
 function Start-Process {
@@ -196,7 +207,8 @@ function Write-Host {
 }
 
 $originalLocalAppData = $env:LOCALAPPDATA
-$env:LOCALAPPDATA = Join-Path ([System.IO.Path]::GetTempPath()) 'dreamskin-start-readiness-fixture'
+$fixtureRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('dreamskin-start-readiness-' + [guid]::NewGuid().ToString('N'))
+$env:LOCALAPPDATA = $fixtureRoot
 $failed = $false
 try {
   $startBlock = [scriptblock]::Create($source)
@@ -207,6 +219,13 @@ try {
   }
 } finally {
   $env:LOCALAPPDATA = $originalLocalAppData
+  $resolvedFixture = [System.IO.Path]::GetFullPath($fixtureRoot)
+  $tempPrefix = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+  if (-not $resolvedFixture.StartsWith($tempPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+    [System.IO.Path]::GetFileName($resolvedFixture) -notlike 'dreamskin-start-readiness-*') {
+    throw 'Unsafe readiness fixture cleanup path.'
+  }
+  Microsoft.PowerShell.Management\Remove-Item -LiteralPath $resolvedFixture -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 $announcedActive = @($script:hostMessages | Where-Object {
@@ -219,7 +238,8 @@ if (-not $failed -or $script:verifyCalls -ne 1 -or $script:onceCalls -ne 1 -or
   -not $script:stateWritten -or $script:stateFingerprint -cne 'fixture-fingerprint' -or
   -not $script:stateRemoved -or
   -not $script:daemonStopped -or -not $script:daemon.HasExited -or
-  -not $script:lockExited -or $announcedActive) {
+  -not $script:lockExited -or $announcedActive -or -not $script:paused -or
+  $script:nativeCleanupCalls -ne 1) {
   throw 'A failed renderer readiness check did not stop startup and run the existing rollback path.'
 }
 

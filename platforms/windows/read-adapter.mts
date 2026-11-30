@@ -7,6 +7,7 @@ import { leaf, safePath } from "../../core/local-files.mjs";
 import type { LocalTheme, PlatformPort, PlatformStatus, ThemeInventory } from "../../core/ports/platform.mjs";
 import { catalogEntries, existingTheme, mergedPreset, readVersion, scanLibrary } from "../local-library.mjs";
 import { readProcess } from "../read-process.mjs";
+import { visiblePresets } from "../../core/preset-deletions.mjs";
 
 export class WindowsReadAdapter implements PlatformPort {
   readonly name = "windows";
@@ -67,7 +68,7 @@ export class WindowsReadAdapter implements PlatformPort {
       catch { result.warnings.push({ code: "THEME_INVALID", message: "A preset with invalid overrides was omitted." }); }
     }
     // The old Windows reader suppresses saved IDs shadowed by a bundled preset.
-    result.themes = [...presets, ...result.themes.filter(theme => !seen.has(theme.ref.id))];
+    result.themes = await visiblePresets(this.stateRoot, [...presets, ...result.themes.filter(theme => !seen.has(theme.ref.id))]);
     return result;
   }
 

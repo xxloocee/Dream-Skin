@@ -30,12 +30,14 @@ write_theme_switch_lock_identity() {
 
 acquire_theme_switch_lock() {
   local token="$1"
+  local scope="${2:-theme-switch}"
   local owner=""
   local age=""
   local reap=""
+  case "$scope" in theme-switch|preset-markers) ;; *) fail "Invalid library lock scope." ;; esac
   operation_token_is_valid "$token" || fail "Theme switch lock token is invalid."
   ensure_state_root
-  THEME_SWITCH_LOCK="$STATE_ROOT/.theme-switch.lock"
+  THEME_SWITCH_LOCK="$STATE_ROOT/.$scope.lock"
   THEME_SWITCH_LOCK_TOKEN="$token"
 
   if ! /bin/mkdir "$THEME_SWITCH_LOCK" 2>/dev/null; then
@@ -53,7 +55,7 @@ acquire_theme_switch_lock() {
       case "$age" in ''|*[!0-9]*) fail "Another theme switch is initializing." ;; esac
       [ "$age" -ge 600 ] || fail "Another theme switch is initializing."
     fi
-    reap="$STATE_ROOT/.theme-switch.reap.$$"
+    reap="$STATE_ROOT/.$scope.reap.$$"
     [ ! -e "$reap" ] && [ ! -L "$reap" ] || fail "Could not reserve stale-lock cleanup path."
     /bin/mv "$THEME_SWITCH_LOCK" "$reap" || fail "Could not retire a stale theme switch lock."
     if ! /bin/mkdir "$THEME_SWITCH_LOCK" 2>/dev/null; then

@@ -12,13 +12,20 @@ import { fileBytes, jsonObject, optionalBytes, safePath, sha256 } from "./local-
 import { canonicalJson } from "./theme-edit.mjs";
 import { byteHash } from "./source-snapshots.mjs";
 import { themeDetails } from "./theme-model.mjs";
-import { assertDeletionAllowed, deletionContext } from "./deletion-policy.mjs";
 import { finishRemovalMetadata } from "./theme-delete.mjs";
+import { presetDeletion } from "./preset-deletions.mjs";
 
 async function exists(file: string): Promise<boolean> {
   try { await lstat(file); return true; } catch (error) { if (record(error) && error.code === "ENOENT") return false; throw error; }
 }
 export async function recoveryEntry(journals: LibraryTransactions, value: LibraryTransaction): Promise<RecoveryEntry | null> {
+  if (value.deletion?.kind === "marker") {
+    if (value.phase === "discarded" || value.phase === "final") return null;
+    const marker = await presetDeletion(journals.state, value.theme!.id);
+    const revision = sha256([Buffer.from(canonicalJson({ transaction: value, markerRevision: marker ? byteHash(marker) : null }))]);
+    return { transactionId: value.operationId, theme: value.theme, method: value.method, phase: value.phase, revision,
+      actions: ["reconcile"], message: "已保留事务来源与内容摘要，请选择单项恢复动作。" };
+  }
   const actions: RecoveryAction[] = []; let stageRevision: string | null = null, targetRevision: string | null = null, activeRevision: string | null = null;
   if (value.stage && await exists(journals.stage(value))) {
     await safePath(journals.stage(value), journals.root(value.stage.location));
@@ -78,10 +85,7 @@ export async function prepareRecovery(journals: LibraryTransactions, adapter: Pl
   const value = await journals.read(command.params.transactionId); if (!value) throw new ContractError("OPERATION_UNKNOWN", "The recovery transaction is unknown.");
   const item = await recoveryEntry(journals, value);
   if (!item || item.revision !== command.params.expectedRevision || !item.actions.includes(command.params.action)) throw new ContractError("RECOVERY_CHANGED", "Refresh the recovery list; this transaction no longer matches the selected action.");
-  const context = command.params.action === "reconcile" && !value.deletion ? null
-    : await deletionContext(journals.state, adapter, command.params.operationId, await adapter.inventory(), journals, value.operationId);
-  if (value.theme && context) assertDeletionAllowed(value.theme, context, !!value.deletion);
-  const fingerprint = sha256([Buffer.from(canonicalJson({ item, action: command.params.action, context }))]);
+  const fingerprint = sha256([Buffer.from(canonicalJson({ item, action: command.params.action }))]);
   const impact: Record<RecoveryAction, string> = { reconcile: "仅核对已发布内容并记录可确认结果，不重放原操作。", finishImport: "重新校验完整暂存后发布到主题库；不会应用或启动 Codex。", discardStage: "永久删除这一事务保留的暂存素材，不修改已发布主题。", cleanupDeleted: value.theme?.source === "preset" ? "完成已移除内置主题的系统回收站或废纸篓处理。" : "永久清理这一已移除主题的隔离素材。" };
   const challenge: LibraryChallenge = { fingerprint, theme: value.theme ?? { source: "saved", id: "recovery-" + command.params.transactionId.split(":")[1] }, revision: item.revision,
     reason: `处理 ${value.theme?.id ?? "未完成事务"}？`, impact: impact[command.params.action],
@@ -95,6 +99,14 @@ export async function recoverLibrary(journals: LibraryTransactions, adapter: Pla
     const prepared = await prepareRecovery(journals, adapter, command);
     if (fingerprint !== prepared.challenge.fingerprint) throw new ContractError("RECOVERY_CHANGED", "Recovery conditions changed after confirmation.");
     const value = prepared.value;
+    if (value.deletion?.kind === "marker") {
+      // Reconcile only what reached disk; never replay an interrupted hide.
+      const deleted = !!await presetDeletion(journals.state, value.theme!.id);
+      const result: LibraryOutcome = { libraryChanged: deleted, resultTheme: value.theme, resultRevision: value.expectedRevision ?? null,
+        deleted, cleanupPending: false, error: null };
+      await journals.finish(value.operationId, result);
+      return { ...result, recoveryCompleted: true };
+    }
     if (command.params.action === "finishImport") {
       const stage = journals.stage(value); if (!value.tree || !value.theme) throw new ContractError("IO_ERROR", "The prepared import is incomplete.");
       await assertTree(stage, value.tree);

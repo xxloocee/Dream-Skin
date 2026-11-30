@@ -251,13 +251,28 @@ fi
 [ "$OPACITY_ONLY" != "true" ] || fail "The opacity update could not be applied without replacing the video; no restart was attempted."
 [ "$AUTO_RESTART" = "true" ] || fail "The shared manager requires new confirmation before starting or restarting Codex."
 progress "$(dreamskin_text restarting_chatgpt_for_apply)"
-if "$SCRIPT_DIR/start-dream-skin-macos.sh" --port "$PORT" --restart-existing --theme-staged; then
+start_args=(--port "$PORT" --restart-existing --theme-staged)
+if [ "$THEME_SWITCH_LOCK_OWNED" = "true" ]; then
+  start_args+=(--caller-clears-failure --lock-token "$THEME_SWITCH_LOCK_TOKEN" --lock-owner "$$")
+else
+  start_args+=(--lock-token "$LOCK_TOKEN" --lock-owner "$LOCK_OWNER")
+fi
+if "$SCRIPT_DIR/start-dream-skin-macos.sh" "${start_args[@]}"; then
   progress "$(dreamskin_text skin_applied): ${THEME_NAME}"
   exit 0
 else
   start_code=$?
   # Preserve the acknowledged cancellation and its operation state.
   [ "$start_code" -ne 20 ] || exit 20
+fi
+
+if [ "$THEME_SWITCH_LOCK_OWNED" = "true" ]; then
+  # Pause inherits this process's lock and quiesces the live watcher before
+  # removing all windows. Keep the watcher available for its control ACK.
+  /bin/bash "$SCRIPT_DIR/pause-dream-skin-macos.sh" --lock-token "$THEME_SWITCH_LOCK_TOKEN" >/dev/null \
+    || printf 'Warning: native panel cleanup failed after theme startup failed.\n' >&2
+  stop_recorded_injector \
+    || printf 'Warning: the injector could not be stopped after theme startup failed.\n' >&2
 fi
 
 alert_user "$(dreamskin_text theme_switch_apply_failed)"

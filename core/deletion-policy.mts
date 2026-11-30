@@ -33,6 +33,7 @@ export async function deletionContext(state: string, adapter: PlatformPort, oper
     if (!record(raw.operation) || typeof raw.operation.id !== "string") throw new ContractError("THEME_PROTECTED", "An operation record is unreadable.");
     if (raw.operation.id === operationId) continue;
     const value = await store.read(raw.operation.id); if (!value) throw new ContractError("THEME_PROTECTED", "A pending operation changed while reading.");
+    if (!["queued", "running", "awaitingConfirmation", "indeterminate"].includes(value.operation.state)) continue;
     if (value.operation.state === "awaitingConfirmation" && value.operation.confirmation && Date.parse(value.operation.confirmation.expiresAt) <= Date.now()) continue;
     // Explicit recovery owns the writer lock. Its original library job cannot
     // protect itself forever, but an unrelated apply must still protect its target.

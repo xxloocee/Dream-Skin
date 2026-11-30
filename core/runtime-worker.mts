@@ -65,14 +65,14 @@ try {
     process.stdout.write(JSON.stringify({ runtimeUpgraded: true }) + "\n");
   } else {
   const selected = action === "check" ? await descriptor() : null;
-  const runtime = await captureRuntime(applicationRoot, state, platform, probe, selected?.command.method === "skin.pause" ? "pause" : "control");
+  const runtime = await captureRuntime(applicationRoot, state, platform, probe, selected && ["skin.pause", "skin.reset"].includes(selected.command.method) ? "pause" : "control");
   if (action === "check") {
     const { request, command } = selected!;
     const preflight = runtimePreflight(command, runtime as unknown as import("./ports/runtime.mjs").RuntimeState);
     if (command.method === "runtime.upgrade" && request.expectedEngineRevision !== runtime.engineRevision) throw new ContractError("RUNTIME_CHANGED", "The selected engine package changed.");
     if (request.preflightFingerprint !== probe.fingerprint || command.method === "skin.restore" && request.appearanceRevision !== runtime.appearanceRevision) throw new ContractError("RUNTIME_CHANGED", "The runtime changed after the selected status snapshot.");
-    if (preflight.requiresConfirmation && request.confirmed !== true || command.method !== "skin.pause" && command.method !== "skin.restore" &&
-        (request.source !== (command.method === "skin.reset" ? "default" : "active") || request.expectedRevision !== preflight.targetRevision || !record(request.theme) || request.theme.id !== preflight.targetTheme?.id || request.theme.source !== preflight.targetTheme?.source)) throw new ContractError("RUNTIME_UNAVAILABLE", "The runtime target or explicit confirmation is no longer valid.");
+    if (preflight.requiresConfirmation && request.confirmed !== true || !["skin.pause", "skin.reset", "skin.restore"].includes(command.method) &&
+        (request.source !== "active" || request.expectedRevision !== preflight.targetRevision || !record(request.theme) || request.theme.id !== preflight.targetTheme?.id || request.theme.source !== preflight.targetTheme?.source)) throw new ContractError("RUNTIME_UNAVAILABLE", "The runtime target or explicit confirmation is no longer valid.");
   } else if (requestFile) throw new ContractError("INVALID_REQUEST", "Capture does not accept a descriptor.");
   process.stdout.write(JSON.stringify(runtime) + "\n");
   }

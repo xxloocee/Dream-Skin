@@ -19,7 +19,7 @@ export interface LibraryTransaction {
   theme: ThemeRef | null; updatedAt: string; stage: { location: Location; name: string } | null; tree: TreeSnapshot | null;
   targetFile: { location: Location; name: string; hash: string } | null;
   activeConfig?: { name: string; hash: string };
-  deletion: { kind: "directory" | "catalog"; originalName: string; catalogHash: string | null; catalogAfter: Record<string, unknown> | null } | null;
+  deletion: { kind: "directory" | "catalog" | "marker"; originalName: string; catalogHash: string | null; catalogAfter: Record<string, unknown> | null } | null;
   outcome: LibraryOutcome | null;
 }
 export class LibraryTransactions {
@@ -46,7 +46,7 @@ export class LibraryTransactions {
     if (value.targetFile !== null && (!record(value.targetFile) || !["library", "state", "presets"].includes(String(value.targetFile.location)) ||
         typeof value.targetFile.name !== "string" || !/^(?:themes\/[A-Za-z0-9][A-Za-z0-9._-]{0,79}\/theme\.json|preset-settings\/preset-[A-Za-z0-9._-]+\.json)$/.test(value.targetFile.name) ||
         typeof value.targetFile.hash !== "string" || !/^[a-f0-9]{64}$/.test(value.targetFile.hash))) throw new ContractError("IO_ERROR", "Invalid configuration transaction target.");
-    if (value.deletion !== null && (!record(value.deletion) || !["directory", "catalog"].includes(String(value.deletion.kind)) ||
+    if (value.deletion !== null && (!record(value.deletion) || !["directory", "catalog", "marker"].includes(String(value.deletion.kind)) ||
         typeof value.deletion.originalName !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value.deletion.originalName) ||
         (value.deletion.catalogHash !== null && (typeof value.deletion.catalogHash !== "string" || !/^[a-f0-9]{64}$/.test(value.deletion.catalogHash))) ||
         (value.deletion.catalogAfter !== null && !record(value.deletion.catalogAfter)))) throw new ContractError("IO_ERROR", "Invalid deletion transaction provenance.");
@@ -67,7 +67,10 @@ export class LibraryTransactions {
         typeof value.activeConfig.hash !== "string" || !/^[a-f0-9]{64}$/.test(value.activeConfig.hash))) throw new ContractError("IO_ERROR", "Invalid paused configuration target.");
     if (value.deletion !== null) {
       const deletion = value.deletion as Record<string, unknown>, theme = parseThemeRef(value.theme);
-      if (value.method !== "themes.delete" || value.stage === null || value.tree === null ||
+      if (deletion.kind === "marker") {
+        if (value.method !== "themes.delete" || theme.source !== "preset" || deletion.originalName !== theme.id ||
+            deletion.catalogHash !== null || deletion.catalogAfter !== null || value.stage !== null || value.tree !== null) throw new ContractError("IO_ERROR", "The preset deletion marker is not bound to its theme.");
+      } else if (value.method !== "themes.delete" || value.stage === null || value.tree === null ||
           (deletion.kind === "directory" ? deletion.originalName !== theme.id || deletion.catalogHash !== null || deletion.catalogAfter !== null :
             this.platform !== "windows" || theme.source !== "preset" || typeof deletion.catalogHash !== "string" || !record(deletion.catalogAfter) || !Array.isArray(deletion.catalogAfter.themes))) throw new ContractError("IO_ERROR", "The deletion source is not bound to its theme.");
     }

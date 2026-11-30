@@ -17,5 +17,7 @@ export interface LibraryPort {
   propose(command: ConfirmedLibraryCommand): Promise<LibraryChallenge>;
   executeConfirmed(command: ConfirmedLibraryCommand, fingerprint: string): Promise<LibraryOutcome>;
   recoveries(): Promise<RecoveryPage>;
+  restorePresets(): Promise<{ restored: number }>;
+  deletePresets(ids: string[]): Promise<{ deleted: number }>;
   receipt(id: string, method?: string, expectedRevision?: string): Promise<LibraryOutcome | null>;
 }

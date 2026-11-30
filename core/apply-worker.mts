@@ -9,7 +9,6 @@ import { privateDirectory } from "./write-files.mjs";
 import { readThemeContent, themeDetails } from "./theme-model.mjs";
 import { dataRoot, readAdapter } from "../platforms/factory.mjs";
 import { activeTheme } from "./active-theme.mjs";
-import { defaultRuntimeTheme } from "./runtime-targets.mjs";
 import { runtimeEngine } from "./runtime-engine.mjs";
 
 try {
@@ -64,8 +63,7 @@ try {
     await finishPublication(dataRoot(), requestFile, jsonObject(Buffer.from(verifyFile!.startsWith("base64:") ? verifyFile!.slice(7) : verifyFile!, verifyFile!.startsWith("base64:") ? "base64" : "utf8")));
     process.stdout.write("{}\n");
   } else if (action === "prepare") {
-    const local = request.source === "default" && record(request.runtimeCommand) && request.runtimeCommand.method === "skin.reset" ? await defaultRuntimeTheme(applicationRoot) :
-      request.source === "active" && record(request.runtimeCommand) && ["skin.resume", "runtime.repair", "runtime.upgrade"].includes(String(request.runtimeCommand.method)) ? await activeTheme(dataRoot(), process.platform === "win32" ? "windows" : "macos") :
+    const local = request.source === "active" && record(request.runtimeCommand) && ["skin.resume", "runtime.repair", "runtime.upgrade"].includes(String(request.runtimeCommand.method)) ? await activeTheme(dataRoot(), process.platform === "win32" ? "windows" : "macos") :
       (await readAdapter(applicationRoot).inventory()).themes.find(value => value.ref.id === ref.id && value.ref.source === ref.source);
     if (local && (local.ref.id !== ref.id || local.ref.source !== ref.source)) throw new ContractError("THEME_CHANGED", "The active theme identity changed before resuming.");
     if (!local) throw new ContractError("THEME_NOT_FOUND", "The selected theme is no longer available.");

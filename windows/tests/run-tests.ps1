@@ -1051,15 +1051,18 @@ try {
   }
 
   $themeStateRoot = Join-Path $temporaryRoot 'theme-state'
-  $themePaths = Initialize-DreamSkinThemeStore -SkillRoot $Root -StateRoot $themeStateRoot
-  $initialTheme = Read-DreamSkinTheme -ThemeDirectory $themePaths.Active
-  if ($initialTheme.Theme.id -cne 'preset-paper-light' -or
-    $initialTheme.Theme.name -cne '纸上微光' -or
-    $initialTheme.Theme.appearance -cne 'auto' -or
-    $initialTheme.Theme.art.safeArea -cne 'left' -or
-    $initialTheme.Theme.art.taskMode -cne 'ambient' -or
-    [System.IO.Path]::GetExtension($initialTheme.ImagePath) -cne '.jpg') {
-    throw 'Default Windows theme did not seed the Paper Light wallpaper contract.'
+  $emptySkillRoot = Join-Path $temporaryRoot 'skill-without-default-theme'
+  New-Item -ItemType Directory -Path $emptySkillRoot | Out-Null
+  $themePaths = Initialize-DreamSkinThemeStore -SkillRoot $emptySkillRoot -StateRoot $themeStateRoot
+  $null = Initialize-DreamSkinThemeStore -SkillRoot $emptySkillRoot -StateRoot $themeStateRoot
+  foreach ($directory in @($themePaths.Root, $themePaths.Active, $themePaths.Saved, $themePaths.Images)) {
+    if (-not (Test-Path -LiteralPath $directory -PathType Container)) {
+      throw 'Empty theme-store initialization did not prepare its managed directories.'
+    }
+  }
+  if ((Test-Path -LiteralPath (Join-Path $themePaths.Active 'theme.json')) -or
+    @(Get-ChildItem -LiteralPath $themePaths.Saved -Directory).Count -ne 0) {
+    throw 'Repeated empty theme-store initialization selected or copied a bundled theme.'
   }
   $updatedTheme = Set-DreamSkinActiveTheme -ImagePath (Join-Path $Root 'assets\dream-reference.jpg') `
     -Theme $null -Name '测试主题' -StateRoot $themeStateRoot
@@ -1163,11 +1166,10 @@ try {
     -Content (($releaseFixtureTheme | ConvertTo-Json -Depth 8) + "`r`n")
   $releaseThemePaths = Initialize-DreamSkinThemeStore -SkillRoot $releaseFixtureRoot `
     -StateRoot $releaseFixtureState
-  $releaseActiveTheme = Read-DreamSkinTheme -ThemeDirectory $releaseThemePaths.Active
   $releaseSavedThemes = @(Get-ChildItem -LiteralPath $releaseThemePaths.Saved -Directory)
-  if ($releaseActiveTheme.Theme.id -cne 'preset-gothic-void-crusade' -or
+  if ((Test-Path -LiteralPath (Join-Path $releaseThemePaths.Active 'theme.json')) -or
     $releaseSavedThemes.Count -ne 0) {
-    throw 'Release-safe bundled theme did not remain a read-only preset package.'
+    throw 'Release-shaped initialization activated or copied a read-only preset package.'
   }
   $releaseEngine = Install-DreamSkinRuntimeEngine -SkillRoot $releaseFixtureRoot `
     -StateRoot (Join-Path $temporaryRoot 'release-engine-state')

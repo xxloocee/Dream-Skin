@@ -99,10 +99,11 @@ export class Operations {
   private completedRuntime(operation: OperationSnapshot, outcome: RuntimeOutcome): Partial<OperationSnapshot> | null {
     if (operation.method === "skin.restore") return outcome.effects.appearanceRestored === true && outcome.effects.runtimeDetached === true && outcome.effects.backupArchived === true && outcome.effects.codexRestarted !== null ?
       { ...outcome, state: "succeeded", stage: "appearanceRestored", confirmation: null, error: null } : null;
-    const succeeded = (operation.method !== "runtime.upgrade" || outcome.effects.runtimeUpgraded === true) && outcome.effects.pausedCommitted === true && (operation.method === "skin.pause" ?
+    const remove = operation.method === "skin.pause" || operation.method === "skin.reset";
+    const succeeded = (operation.method !== "runtime.upgrade" || outcome.effects.runtimeUpgraded === true) && outcome.effects.pausedCommitted === true && (remove ?
       outcome.effects.rendererRemoved === true && !!outcome.runtimeSessionId || outcome.rendererUnavailable :
       outcome.effects.themeCommitted === true && outcome.effects.rendererApplied === true && outcome.committedRevision === operation.requestedActiveRevision && !!outcome.verifiedRendererRevision && !!outcome.runtimeSessionId);
-    return succeeded ? { ...outcome, state: "succeeded", stage: operation.method === "skin.pause" ? outcome.rendererUnavailable ? "pausedWithoutRenderer" : "rendererRemoved" : operation.method === "skin.reset" ? "defaultApplied" : operation.method === "runtime.repair" ? "connectionRepaired" : operation.method === "runtime.upgrade" ? "runtimeUpgraded" : "runtimeResumed", confirmation: null, error: null } : null;
+    return succeeded ? { ...outcome, state: "succeeded", stage: remove ? outcome.rendererUnavailable ? "pausedWithoutRenderer" : "rendererRemoved" : operation.method === "runtime.repair" ? "connectionRepaired" : operation.method === "runtime.upgrade" ? "runtimeUpgraded" : "runtimeResumed", confirmation: null, error: null } : null;
   }
   private startRuntime(value: OperationRecord, confirmed: boolean): void {
     const job = new Promise<void>(resolve => setImmediate(resolve)).then(() => this.runRuntime(value, confirmed));
@@ -118,7 +119,7 @@ export class Operations {
       const preflight = value.preflight as RuntimePreflight | null;
       if (!preflight) throw new ContractError("OPERATION_UNKNOWN", "Missing runtime preflight.");
       if (preflight.requiresConfirmation && !confirmed) { await this.awaiting(value, preflight); return; }
-      await this.update(value, { state: "running", stage: command.method === "runtime.upgrade" ? "upgradingRuntime" : command.method === "skin.pause" ? "pausingRuntime" : command.method === "skin.restore" ? "restoringAppearance" : command.method === "skin.reset" ? "resettingDefault" : command.method === "runtime.repair" ? "repairingConnection" : "resumingRuntime", confirmation: null }, preflight);
+      await this.update(value, { state: "running", stage: command.method === "runtime.upgrade" ? "upgradingRuntime" : command.method === "skin.pause" || command.method === "skin.reset" ? "pausingRuntime" : command.method === "skin.restore" ? "restoringAppearance" : command.method === "runtime.repair" ? "repairingConnection" : "resumingRuntime", confirmation: null }, preflight);
       executing = true; outcome = await this.runtimePort.execute(command, preflight, confirmed);
       const completed = this.completedRuntime(value.operation, outcome), untouched = Object.values(outcome.effects).every(effect => effect === false);
       await this.update(value, { ...(completed ?? { ...outcome, state: untouched ? "failed" as const : "indeterminate" as const, stage: untouched ? "runtimeRefused" : "reconciliationRequired", confirmation: null,
@@ -143,7 +144,6 @@ export class Operations {
       await this.get(this.activeId); // Expire an unused confirmation before deciding contention.
       if (this.activeId) throw new ContractError("BUSY", "Another operation is running or awaiting confirmation.", true);
     }
-    await this.validate(params.theme, params.expectedRevision);
     const now = new Date().toISOString();
     const value: OperationRecord = { schemaVersion: 1, requestDigest, preflight: null, ...(params.refresh ? { refresh: structuredClone(params.refresh) } : {}),
       operation: { id: params.operationId, method: "skin.apply", state: "queued", stage: "queued", theme: params.theme,
@@ -312,6 +312,7 @@ export class Operations {
       const current = value.operation;
       const port = this.port;
       const refresh = value.refresh;
+      await this.validate(current.theme, current.expectedRevision);
       const preflight = await port.preflight(current.theme, current.expectedRevision, refresh);
       if (refresh && preflight.requiresConfirmation) throw new ContractError("RUNTIME_UNAVAILABLE", "Hot refresh cannot start or restart Codex.");
       if (preflight.requiresConfirmation && (!confirmed || !value.preflight || value.preflight.fingerprint !== preflight.fingerprint)) {
@@ -330,12 +331,11 @@ export class Operations {
         confirmation: null, error: succeeded ? null : { code: "RENDERER_UNVERIFIED", message: rolledBack ? "社区应用失败，原主题的完整快照已恢复并核验。" : "The exact renderer outcome could not be confirmed; inspect status before applying again.", retryable: false } });
     } catch (error) {
       const failed = failure(null, error);
-      try { await this.update(value, { state: executing ? "indeterminate" : "failed", stage: executing ? "reconciliationRequired" : "preflightFailed", confirmation: null,
+      const changes: Partial<OperationSnapshot> = { state: executing ? "indeterminate" : "failed", stage: executing ? "reconciliationRequired" : "preflightFailed", confirmation: null,
         error: failed.ok ? null : failed.error,
-        ...(executing ? { effects: { themeCommitted: null, rendererApplied: null, codexRestarted: null } } : {}) }); }
-      catch { value.operation = { ...value.operation, state: "indeterminate", stage: "journalUnavailable", confirmation: null,
-        effects: executing ? { themeCommitted: null, rendererApplied: null, codexRestarted: null } : value.operation.effects,
-        error: { code: "IO_ERROR", message: "The operation journal could not be updated. Inspect current state; no automatic replay will occur.", retryable: false } }; }
+        effects: executing ? { themeCommitted: null, rendererApplied: null, codexRestarted: null } : value.operation.effects };
+      try { await this.update(value, changes); }
+      catch { value.operation = { ...value.operation, ...changes, state: "indeterminate", stage: "journalUnavailable" }; }
     } finally { if (value.operation.state !== "awaitingConfirmation") { if (this.activeId === value.operation.id) this.activeId = null; } }
   }
   async list(params: MethodMap["operations.list"]["params"]): Promise<MethodMap["operations.list"]["result"]> {

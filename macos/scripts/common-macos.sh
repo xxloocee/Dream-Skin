@@ -31,7 +31,7 @@ CODEX_APP_JOB_LABEL="com.openai.codex-dream-skin-studio.app"
 INJECTOR_JOB_LABEL="com.openai.codex-dream-skin-studio.injector"
 EXPECTED_CODEX_TEAM_ID="2DC432GLL2"
 EXPECTED_CODEX_REQUIREMENT="anchor apple generic and certificate leaf[subject.OU] = \"$EXPECTED_CODEX_TEAM_ID\""
-SKIN_VERSION="3.4.3"
+SKIN_VERSION="3.4.4"
 DREAM_SKIN_VALIDATED_RUNTIME_PID=""
 DREAM_SKIN_VALIDATED_RUNTIME_BUNDLE=""
 DREAM_SKIN_VALIDATED_RUNTIME_EXE=""
@@ -154,6 +154,7 @@ write_operation_state() {
   local updated_at=""
   local lock_path=""
   local lock_mtime=""
+  local lock_owner=""
   local now=""
   local attempts=0
   local result=0
@@ -179,7 +180,15 @@ write_operation_state() {
     now="$(/bin/date +%s)"
     case "$lock_mtime" in
       ''|*[!0-9]*) ;;
-      *) [ $((now - lock_mtime)) -le 5 ] || /bin/rm -rf "$lock_path" ;;
+      *)
+        if [ $((now - lock_mtime)) -gt 5 ]; then
+          lock_owner="$(/bin/cat "$lock_path/owner" 2>/dev/null || true)"
+          case "$lock_owner" in
+            ''|*[!0-9]*) /bin/rm -rf "$lock_path" ;;
+            *) /bin/kill -0 "$lock_owner" 2>/dev/null || /bin/rm -rf "$lock_path" ;;
+          esac
+        fi
+        ;;
     esac
     /bin/sleep 0.02
   done

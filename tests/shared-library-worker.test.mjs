@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -57,10 +57,10 @@ async function fixture(t) {
   for (const file of ["manager-library.ps1", "theme-windows.ps1", "config-utf8.ps1", "runtime-version.ps1"]) {
     await cp(path.join(repo, "windows/scripts", file), path.join(scripts, file));
   }
-  const lockPrefix = `Local\\DreamSkinProof-${randomUUID()}.$sid.Operation`;
+  const lockPrefix = `Local\\DreamSkinProof-${randomUUID()}.$sid.$Scope`;
   const common = await readFile(path.join(repo, "windows/scripts/common-windows.ps1"), "utf8");
-  const originalLock = "Local\\CodexDreamSkin.$sid.Operation";
-  assert.equal(common.split(originalLock).length, 2, "Exactly one operation mutex identity must be isolated");
+  const originalLock = "Local\\CodexDreamSkin.$sid.$Scope";
+  assert.equal(common.split(originalLock).length, 2, "Exactly one scoped mutex identity must be isolated");
   await writeFile(path.join(scripts, "common-windows.ps1"), common.replace(originalLock, lockPrefix));
   await writeFile(path.join(scripts, "platform-theme.ps1"), `param($Action,$SkillRoot,$StateRoot,[switch]$SkipThemes,[switch]$Quick)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -74,7 +74,7 @@ async function fixture(t) {
   for (const entry of catalog.themes) await writeFile(path.join(presets, entry.image), "synthetic preset " + entry.id);
   const adapter = new WindowsReadAdapter(app, state), store = new OperationStore(state), journals = new LibraryTransactions(state, app, "windows");
   const env = { ...process.env, LOCALAPPDATA: local };
-  delete env.NODE_OPTIONS; delete env.CODEX_MANAGER_LIBRARY_LOCK_HELD;
+  delete env.NODE_OPTIONS; delete env.CODEX_MANAGER_LIBRARY_LOCK_HELD; delete env.CODEX_MANAGER_LIBRARY_LOCK_SCOPE;
   const ps = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
   const track = process => { pending.push(process.done); return process.done; };
   async function jsonProcess(exe, args, environment = env) {
@@ -110,7 +110,11 @@ async function fixture(t) {
   }
   async function worker(payload, overrides = {}, location) {
     const file = location ?? await request(payload);
-    return jsonProcess(path.join(app, "runtime/node/node.exe"), [path.join(app, "shared/core/library-worker.mjs"), app, file], { ...env, CODEX_MANAGER_LIBRARY_LOCK_HELD: "1", ...overrides });
+    const marker = payload.action === "deletePresets" || payload.action === "restorePresets" ||
+      payload.command?.method === "themes.delete" && payload.command.params.theme.source === "preset";
+    return jsonProcess(path.join(app, "runtime/node/node.exe"), [path.join(app, "shared/core/library-worker.mjs"), app, file], {
+      ...env, CODEX_MANAGER_LIBRARY_LOCK_HELD: "1", CODEX_MANAGER_LIBRARY_LOCK_SCOPE: marker ? "PresetMarkers" : "Operation", ...overrides,
+    });
   }
   async function call(method, args, hook) {
     const driver = path.join(root, randomUUID() + ".mjs");
@@ -197,29 +201,55 @@ for (const lock of ["operation"]) test(`isolated ${lock} mutex blocks wrapper be
   assert.ok(await f.call("receipt", [edit.params.operationId, edit.method, edit.params.expectedRevision]));
 });
 
-test("worker deletion rejects protected, uncertain, pending and changed inputs before removing bytes", windows, async t => {
+test("deletion proposals ignore runtime, pending, default and last-preset protection", windows, async t => {
   const f = await fixture(t), details = await f.theme(), command = f.command("themes.delete", details);
-  const before = treeRevision(await treeSnapshot(path.join(f.state, "themes")));
+  const before = treeRevision(await treeSnapshot(path.join(f.state, "themes"))), presetsBefore = treeRevision(await treeSnapshot(f.presets));
   for (const status of [{ activeThemeId: details.ref.id }, { appliedThemeId: details.ref.id }, { statusKind: "unknown" }, { statusKind: "applying" }]) {
-    await f.status(status); assert.equal((await f.worker({ action: "propose", command })).error.code, "THEME_PROTECTED");
+    await f.status(status); assert.ok((await f.worker({ action: "propose", command })).challenge);
   }
   await f.status({});
   const pending = f.command("themes.update", details, { patch: { name: "pending" } }), record = await f.intent(pending);
-  assert.equal((await f.worker({ action: "propose", command })).error.code, "THEME_PROTECTED");
+  assert.ok((await f.worker({ action: "propose", command })).challenge);
   record.operation.state = "failed"; await f.store.write(record);
-  const protectedPreset = f.command("themes.delete", await f.details({ source: "preset", id: "preset-paper-light" }));
-  assert.equal((await f.worker({ action: "propose", command: protectedPreset })).error.code, "THEME_PROTECTED");
+  const defaultPreset = f.command("themes.delete", await f.details({ source: "preset", id: "preset-paper-light" }));
+  assert.ok((await f.worker({ action: "propose", command: defaultPreset })).challenge);
   const catalogFile = path.join(f.presets, "catalog.json"), catalogBytes = await readFile(catalogFile);
   const catalog = JSON.parse(catalogBytes); catalog.themes = catalog.themes.filter(entry => entry.id === "removable");
   await writeFile(catalogFile, JSON.stringify(catalog));
   const lastPreset = f.command("themes.delete", await f.details({ source: "preset", id: "preset-removable" }));
-  assert.equal((await f.worker({ action: "propose", command: lastPreset })).error.code, "THEME_PROTECTED");
+  assert.ok((await f.worker({ action: "propose", command: lastPreset })).challenge);
   await writeFile(catalogFile, catalogBytes);
-  const proposed = await f.worker({ action: "propose", command }); assert.ok(proposed.challenge);
-  await f.intent(command); await f.status({ activeThemeId: details.ref.id });
-  const denied = await f.worker({ command, fingerprint: proposed.challenge.fingerprint });
-  assert.equal(denied.error.code, "THEME_PROTECTED"); assert.equal(denied.deleted, false);
   assert.equal(treeRevision(await treeSnapshot(path.join(f.state, "themes"))), before);
+  assert.equal(treeRevision(await treeSnapshot(f.presets)), presetsBefore);
+  assert.equal(await present(path.join(f.state, "deleted-presets")), false);
+});
+
+test("saved deletion rejects stale revisions and changed confirmed trees without removing files", windows, async t => {
+  const f = await fixture(t), details = await f.theme(); await f.theme("saved-neighbor");
+  const library = path.join(f.state, "themes"), directory = path.join(library, details.ref.id), neighbor = path.join(library, "saved-neighbor");
+  const neighborBefore = treeRevision(await treeSnapshot(neighbor)), command = f.command("themes.delete", details);
+  const proposed = await f.worker({ action: "propose", command }); assert.ok(proposed.challenge);
+  await f.intent(command);
+  await writeFile(path.join(directory, "background.png"), "changed after confirmation");
+  const changed = treeRevision(await treeSnapshot(library));
+  const stale = await f.worker({ action: "propose", command });
+  assert.equal(stale.error.code, "THEME_CHANGED");
+  const denied = await f.worker({ command, fingerprint: proposed.challenge.fingerprint });
+  assert.equal(denied.error.code, "THEME_CHANGED"); assert.equal(denied.deleted, false); assert.equal(denied.libraryChanged, false);
+  assert.equal(treeRevision(await treeSnapshot(library)), changed);
+  const current = await f.details(details.ref), changedTreeCommand = f.command("themes.delete", current);
+  const currentProposal = await f.worker({ action: "propose", command: changedTreeCommand }); assert.ok(currentProposal.challenge);
+  await f.intent(changedTreeCommand);
+  await writeFile(path.join(directory, "new-attribution.txt"), "retain files added after confirmation");
+  assert.equal((await f.details(details.ref)).revision, current.revision);
+  const treeChanged = treeRevision(await treeSnapshot(library));
+  const refused = await f.worker({ command: changedTreeCommand, fingerprint: currentProposal.challenge.fingerprint });
+  assert.equal(refused.error.code, "THEME_CHANGED"); assert.equal(refused.deleted, false); assert.equal(refused.libraryChanged, false);
+  assert.equal(treeRevision(await treeSnapshot(library)), treeChanged);
+  assert.equal(treeRevision(await treeSnapshot(neighbor)), neighborBefore);
+  for (const refusedCommand of [command, changedTreeCommand]) {
+    assert.equal(await present(path.join(f.state, ".manager-library-delete-" + refusedCommand.params.operationId.split(":")[1])), false);
+  }
 });
 
 test("saved deletion permanently cleans only the confirmed tree and settles its receipt", windows, async t => {
@@ -272,15 +302,60 @@ fs.unlink=async function(file){if(path.resolve(String(file))===target) throw new
   assert.equal(await present(stage), false); assert.equal((await f.journals.read(command.params.operationId)).phase, "final");
 });
 
-test("Windows catalog metadata failure retains isolated media; drift is refused and explicit recovery preserves other entries", windows, async t => {
+test("preset soft deletion preserves bundled catalog/media and overrides while removing the entry from inventory", windows, async t => {
+  const f = await fixture(t), override = path.join(f.state, "preset-settings/preset-removable.json");
+  await mkdir(path.dirname(override));
+  const settings = JSON.stringify({ schemaVersion: 1, appearance: "dark", art: { focusX: 0.25 } }) + "\n"; await writeFile(override, settings);
+  const details = await f.details({ source: "preset", id: "preset-removable" }), command = f.command("themes.delete", details);
+  const before = treeRevision(await treeSnapshot(f.presets)), challenge = await f.call("propose", [command]); await f.intent(command);
+  const result = await f.call("executeConfirmed", [command, challenge.fingerprint]);
+  assert.equal(result.error, null); assert.equal(result.deleted, true); assert.equal(result.cleanupPending, false);
+  const marker = JSON.parse(await readFile(path.join(f.state, "deleted-presets", details.ref.id), "utf8"));
+  assert.equal(marker.id, details.ref.id); assert.ok(Number.isFinite(Date.parse(marker.deletedAt)));
+  assert.equal(treeRevision(await treeSnapshot(f.presets)), before); assert.equal(await readFile(override, "utf8"), settings);
+  const value = await f.journals.read(command.params.operationId);
+  assert.equal(value.phase, "final"); assert.equal(value.deletion.kind, "marker"); assert.equal(value.stage, null); assert.equal(value.tree, null);
+  assert.equal(await present(path.join(f.presets, ".manager-library-delete-" + command.params.operationId.split(":")[1])), false);
+  assert.equal((await f.adapter.inventory()).themes.some(theme => theme.ref.id === details.ref.id && theme.ref.source === "preset"), false);
+  assert.deepEqual(await f.call("receipt", [command.params.operationId, command.method, command.params.expectedRevision]), result);
+  assert.equal((await f.call("recoveries", [])).entries.length, 0);
+});
+
+test("preset markers delete and restore under an occupied operation lock without touching theme files", windows, async t => {
+  const f = await fixture(t); await f.theme();
+  const override = path.join(f.state, "preset-settings/preset-removable.json"); await mkdir(path.dirname(override));
+  const settings = JSON.stringify({ schemaVersion: 1, appearance: "dark", art: { focusX: 0.25 } }) + "\n";
+  await writeFile(override, settings);
+  const presetsBefore = treeRevision(await treeSnapshot(f.presets)), savedBefore = treeRevision(await treeSnapshot(path.join(f.state, "themes")));
+  const ids = ["preset-paper-light", "preset-removable", "preset-keep"], release = await f.hold("operation");
+  try {
+    assert.deepEqual(await f.call("deletePresets", [ids]), { deleted: ids.length });
+    assert.equal((await f.adapter.inventory()).themes.some(theme => theme.ref.source === "preset"), false);
+    for (const id of ids) assert.equal(JSON.parse(await readFile(path.join(f.state, "deleted-presets", id), "utf8")).id, id);
+    assert.deepEqual(await f.call("restorePresets", []), { restored: ids.length });
+    assert.deepEqual((await f.adapter.inventory()).themes.filter(theme => theme.ref.source === "preset").map(theme => theme.ref.id).sort(), [...ids].sort());
+    for (const id of ids) assert.equal(await present(path.join(f.state, "deleted-presets", id)), false);
+  } finally { await release(); }
+  assert.equal(treeRevision(await treeSnapshot(f.presets)), presetsBefore);
+  assert.equal(treeRevision(await treeSnapshot(path.join(f.state, "themes"))), savedBefore);
+  assert.equal(await readFile(override, "utf8"), settings);
+});
+
+test("legacy Windows catalog deletion retains isolated media; drift is refused and recovery preserves other entries", windows, async t => {
   const f = await fixture(t), details = await f.details({ source: "preset", id: "preset-removable" }), command = f.command("themes.delete", details);
   const catalogFile = path.join(f.presets, "catalog.json"), original = await readFile(catalogFile), keep = await readFile(path.join(f.presets, "keep.png"));
   const removedMedia = await readFile(path.join(f.presets, "removable.png"));
-  const challenge = await f.call("propose", [command]); await f.intent(command);
-  const hook = await f.hook(`import fs from 'node:fs/promises'; import path from 'node:path'; const original=fs.rename.bind(fs), target=${JSON.stringify(catalogFile)};
-fs.rename=async function(from,to){ if(path.resolve(String(to))===target) throw new Error('injected catalog metadata failure'); return original(from,to); };`);
-  const result = await f.call("executeConfirmed", [command, challenge.fingerprint], hook);
-  assert.ok(result.error); assert.equal(result.deleted, true); assert.equal(result.cleanupPending, true);
+  // Reproduce the journal left by an older manager when its catalog write failed.
+  await f.intent(command);
+  const legacy = await f.journals.begin(command.params.operationId, command.method, details.ref, command.params.expectedRevision), catalog = JSON.parse(original);
+  legacy.stage = { location: "presets", name: ".manager-library-delete-" + command.params.operationId.split(":")[1] };
+  legacy.deletion = { kind: "catalog", originalName: "removable.png", catalogHash: createHash("sha256").update(original).digest("hex"),
+    catalogAfter: { ...catalog, themes: catalog.themes.filter(entry => entry.id !== "removable") } };
+  const legacyStage = f.journals.stage(legacy); await mkdir(legacyStage);
+  await rename(path.join(f.presets, "removable.png"), path.join(legacyStage, "removable.png"));
+  legacy.tree = await treeSnapshot(legacyStage); legacy.phase = "removed"; await f.journals.write(legacy);
+  await f.journals.finish(command.params.operationId, { libraryChanged: true, resultTheme: details.ref, resultRevision: null, deleted: true, cleanupPending: true,
+    error: { code: "IO_ERROR", message: "injected legacy catalog metadata failure", retryable: false } });
   const value = await f.journals.read(command.params.operationId), stage = f.journals.stage(value);
   assert.equal(value.phase, "removed"); assert.equal(await present(path.join(f.presets, "removable.png")), false); assert.equal(await present(path.join(stage, "removable.png")), true);
   assert.deepEqual(await readFile(catalogFile), original);

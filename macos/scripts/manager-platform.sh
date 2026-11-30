@@ -70,6 +70,7 @@ UNAVAILABLE=false
 RUNTIME_COMMAND=false
 UPGRADE=false
 UPGRADED=false
+APPLY_STARTED=false
 VERIFY_PATH=""
 case "$ACTION" in inspect) RENDERED=null ;; esac
 cleanup() {
@@ -98,7 +99,7 @@ transaction() {
   fi
   if [ "$ACTION" = pause ]; then
     [ "$RUNTIME_COMMAND" = true ] || return 1
-    [ "$("$CORE_NODE" -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).runtimeCommand.method)' "$REQUEST_PATH")" = skin.pause ] || return 1
+    case "$("$CORE_NODE" -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")).runtimeCommand.method)' "$REQUEST_PATH")" in skin.pause|skin.reset) ;; *) return 1 ;; esac
     runtime_check "$before" >/dev/null || return 1
     PAUSED_COMMITTED=null; REMOVED=null
     /bin/bash "$SCRIPT_DIR/pause-dream-skin-macos.sh" --lock-token "$TOKEN" >/dev/null || return 1
@@ -133,9 +134,12 @@ transaction() {
     current="$(probe)" || return 1
     [ "$(field "$current" fingerprint)" = "$fingerprint" ] || return 1
     "$CORE_NODE" "$WORKER" check-refresh "$APPLICATION_ROOT" "$REQUEST_PATH" "$current" >/dev/null || return 1
-    if [ "$RUNTIME_COMMAND" = true ]; then runtime_check "$current" >/dev/null || return 1; PAUSED_COMMITTED=null; fi
+    if [ "$RUNTIME_COMMAND" = true ]; then runtime_check "$current" >/dev/null || return 1; fi
     VERIFY_PATH="$(/usr/bin/mktemp "$REQUEST_PATH.verify.XXXXXX")" || return 1
     verification_before="$current"
+    # Snapshot preparation and precondition refusal leave the active skin intact.
+    APPLY_STARTED=true
+    if [ "$RUNTIME_COMMAND" = true ]; then PAUSED_COMMITTED=null; fi
     COMMITTED=null
     if [ "$started" = true ]; then
       if [ "$UPGRADE" = true ]; then UPGRADED=null; fi
@@ -144,7 +148,7 @@ transaction() {
       COMMITTED_REVISION="$requested_revision"
       RENDERED=null
       if [ "$(field "$before" processRunning)" = true ]; then RESTARTED=null; fi
-      /bin/bash "$SCRIPT_DIR/start-dream-skin-macos.sh" --restart-existing --theme-staged --manager-precondition "$fingerprint" --manager-application-root "$APPLICATION_ROOT" --manager-verification-path "$VERIFY_PATH" >/dev/null || return 1
+      /bin/bash "$SCRIPT_DIR/start-dream-skin-macos.sh" --restart-existing --theme-staged --lock-token "$TOKEN" --lock-owner "$$" --manager-precondition "$fingerprint" --manager-application-root "$APPLICATION_ROOT" --manager-verification-path "$VERIFY_PATH" >/dev/null || return 1
       verification_before="$(probe)" || return 1
       # An existing CDP browser only hands off the watcher, without quitting Codex.
       RESTARTED=false
@@ -187,4 +191,20 @@ transaction() {
   printf '%s\n' "$completed"
 }
 # Run with explicit error propagation: a failed hot path never escalates to restart.
-if transaction; then :; else result; fi
+if transaction; then :; else
+  if [ "$APPLY_STARTED" = true ]; then
+    RENDERED=false
+    RUNTIME_COMMAND=true
+    PAUSED_COMMITTED=null; REMOVED=null
+    if /bin/bash "$SCRIPT_DIR/pause-dream-skin-macos.sh" --lock-token "$TOKEN" >/dev/null; then
+      failed_probe="$(probe)" || failed_probe=""
+      if [ -n "$failed_probe" ] && [ "$(field "$failed_probe" paused)" = true ]; then
+        PAUSED_COMMITTED=true
+        if [ -n "$(field "$failed_probe" runtimeSessionId)" ]; then
+          if "$NODE" "$INJECTOR" --verify-removed --port "$(field "$failed_probe" port)" --timeout-ms 8000 >/dev/null; then REMOVED=true; fi
+        elif [ "$(field "$failed_probe" processRunning)" = false ]; then UNAVAILABLE=true; fi
+      fi
+    fi
+  fi
+  result
+fi

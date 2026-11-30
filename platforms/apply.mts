@@ -80,7 +80,7 @@ export class PlatformApply implements ApplyPort {
   protected async saveOutcome(file: string, theme: ThemeRef, expectedRevision: string, outcome: ApplyOutcome, operationId?: string): Promise<ApplyOutcome> {
     if (operationId) {
       const saved = await this.receipt(operationId, theme, expectedRevision);
-      if (saved?.effects.themeCommitted === true && saved.effects.rendererApplied === true &&
+      if (outcome.effects.rendererApplied !== false && saved?.effects.themeCommitted === true && saved.effects.rendererApplied === true &&
           (outcome.effects.themeCommitted !== true || outcome.effects.rendererApplied !== true)) return saved;
       await privateDirectory(path.dirname(this.receiptFile(operationId)));
       await durableJson(this.receiptFile(operationId), this.state, { schemaVersion: 1, operationId, method: "skin.apply", theme, expectedRevision, outcome });

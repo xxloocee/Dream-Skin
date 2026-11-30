@@ -5,7 +5,6 @@ import type { CommunityLocalTheme, HelloResult, ManagerRequest, ManagerSnapshot,
 import { sha256 } from "./local-files.mjs";
 import type { LocalTheme, PlatformPort } from "./ports/platform.mjs";
 import { themeDetails, themeListStamp } from "./theme-model.mjs";
-import { defaultRecoveryThemeIds } from "./deletion-policy.mjs";
 import { activeTheme } from "./active-theme.mjs";
 import type { MediaResources } from "./media-resources.mjs";
 import type { ApplyPort } from "./ports/apply.mjs";
@@ -129,7 +128,7 @@ export class ManagerService {
   }
   private async executeRequest(request: ManagerRequest): Promise<MethodMap[typeof request.method]["result"]> {
     if (this.closing) throw new ContractError("BACKEND_UNAVAILABLE", "This manager session is closing; accepted operations will finish without replay.");
-    if ((this.updates?.busy || this.maintenance?.busy) && ["skin.apply", ...RUNTIME_METHODS, ...LIBRARY_METHODS, "themes.create", "themes.importPackage", "themes.delete", "library.recover", "community.import"].includes(request.method)) throw new ContractError("BUSY", "更新或维护正在准备，暂时不能修改主题或运行时。");
+    if ((this.updates?.busy || this.maintenance?.busy) && ["skin.apply", ...RUNTIME_METHODS, ...LIBRARY_METHODS, "themes.create", "themes.importPackage", "themes.delete", "themes.restorePresets", "library.recover", "community.import"].includes(request.method)) throw new ContractError("BUSY", "更新或维护正在准备，暂时不能修改主题或运行时。");
     switch (request.method) {
       case "claude.status":
         if (!this.claude) throw new ContractError("METHOD_UNSUPPORTED", "Claude Desktop status is unavailable.");
@@ -265,6 +264,12 @@ export class ManagerService {
       case "skin.pause": case "skin.resume": case "skin.reset": case "skin.restore": case "runtime.repair": case "runtime.upgrade":
         if (!this.operations || !this.runtimePort) throw new ContractError("METHOD_UNSUPPORTED", "Runtime controls are unavailable.");
         return this.operations.controlRuntime({ method: request.method, params: request.params });
+      case "themes.deletePresets":
+        if (!this.library) throw new ContractError("METHOD_UNSUPPORTED", "Preset deletion is unavailable.");
+        return this.library.deletePresets(request.params.ids);
+      case "themes.restorePresets":
+        if (!this.library) throw new ContractError("METHOD_UNSUPPORTED", "Preset restoration is unavailable.");
+        return this.library.restorePresets();
       case "library.recovery.list":
         if (!this.library || !this.operations) throw new ContractError("METHOD_UNSUPPORTED", "Recovery inspection is unavailable.");
         return this.library.recoveries();
@@ -502,7 +507,7 @@ export class ManagerService {
       operationIds: [...(this.operations?.activeIds ?? []), ...(this.updates?.activeIds ?? []), ...(this.maintenance?.activeIds ?? [])], availability: { apply: { allowed: !!this.operations && !writerBusy,
         reasonCode: !this.operations ? "METHOD_UNSUPPORTED" : writerBusy ? "BUSY" : null },
         pause: { allowed: controlReason === null, reasonCode: controlReason }, resume: { allowed: controlReason === null && !!runtime?.activeTheme, reasonCode: controlReason ?? (runtime?.activeTheme ? null : "THEME_NOT_FOUND") },
-        reset: { allowed: controlReason === null && !!runtime?.defaultTheme, reasonCode: controlReason ?? (runtime?.defaultTheme ? null : "THEME_NOT_FOUND") },
+        reset: { allowed: recoveryReason === null, reasonCode: recoveryReason },
         restore: { allowed: recoveryReason === null && runtime?.restoreAvailable === true, reasonCode: recoveryReason ?? (runtime?.restoreAvailable ? null : "RUNTIME_UNAVAILABLE") },
         repair: { allowed: recoveryReason === null && !!runtime?.activeTheme && runtime.paused === false, reasonCode: recoveryReason ?? (!runtime?.activeTheme ? "THEME_NOT_FOUND" : runtime.paused ? "RUNTIME_UNAVAILABLE" : null) },
         upgrade: { allowed: controlReason === null && !!runtime?.activeTheme && !!runtime?.engineRevision && runtime.upgradeRequired && runtime.paused === false, reasonCode: controlReason ?? (!runtime?.activeTheme ? "THEME_NOT_FOUND" : !runtime.engineRevision || !runtime.upgradeRequired || runtime.paused ? "RUNTIME_UNAVAILABLE" : null) } },
@@ -560,11 +565,9 @@ export class ManagerService {
     // is submitted, rather than cached as a persistent editor restriction.
     details.availability.update = details.availability.copy = { allowed: !!this.operations && !!this.library,
       reasonCode: !this.operations || !this.library ? "METHOD_UNSUPPORTED" : null };
-    // This affordance permits requesting deletion checks, not deletion itself.
-    // Full runtime/tree protection and confirmation belong to proposeLibrary;
-    // running that preflight for every selection would block the preview queue.
-    const deleteReason = !this.operations || !this.library ? "METHOD_UNSUPPORTED" : libraryBusy ? "BUSY"
-      : defaultRecoveryThemeIds(this.platform.name).includes(ref.id.toLowerCase()) ? "THEME_PROTECTED" : null;
+    // Presets only write visibility markers. Saved themes keep their filesystem
+    // transaction, without reserving a default or inspecting runtime state.
+    const deleteReason = !this.library || ref.source === "saved" && !this.operations ? "METHOD_UNSUPPORTED" : ref.source === "saved" && libraryBusy ? "BUSY" : null;
     details.availability.delete = { allowed: deleteReason === null, reasonCode: deleteReason };
     return details;
   }

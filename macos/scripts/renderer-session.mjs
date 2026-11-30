@@ -445,6 +445,8 @@ function updateVideoOpacityWithShell(request, shellRequest, applyShell) {
 }
 
 export async function applyLoadedToSession(session, loadedPayload, { opacityOnly = false } = {}) {
+  // Cleanup belongs to the caller that owns this publication. A delayed CDP
+  // rejection can arrive after another operation has installed a newer skin.
   const shellOpacity = loadedPayload.theme?.art?.shellOpacity;
   if (shellOpacity !== undefined && (typeof shellOpacity !== "number" || !Number.isFinite(shellOpacity) || shellOpacity < 0 || shellOpacity > 1)) {
     throw new Error("Shell opacity must be between 0 and 1.");
@@ -472,13 +474,15 @@ export async function applyLoadedToSession(session, loadedPayload, { opacityOnly
   if (loadedPayload.theme?.artMetadata?.video) await probeVideoDecode(session, loadedPayload.mediaFilePath);
   await session.evaluate(loadedPayload.payload);
   await bindMediaFileToSession(session, loadedPayload);
-  return applyShellOpacityToSession(session, loadedPayload);
+  return await applyShellOpacityToSession(session, loadedPayload);
 }
 
 
 export async function removeFromSession(session) {
   return session.evaluate(`(() => {
     window.__CODEX_DREAM_SKIN_DISABLED__ = true;
+    window.__CODEX_DREAM_SKIN_EARLY_GENERATION__ = "disabled";
+    window.__CODEX_DREAM_SKIN_EARLY_BOOTSTRAP__?.();
     const state = window.__CODEX_DREAM_SKIN_STATE__;
     let cleaned = false;
     try { cleaned = Boolean(state?.cleanup && state.cleanup()); } catch {}

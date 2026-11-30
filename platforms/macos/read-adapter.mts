@@ -5,6 +5,7 @@ import { readLocalTheme, safePath } from "../../core/local-files.mjs";
 import type { PlatformPort, PlatformStatus, ThemeInventory } from "../../core/ports/platform.mjs";
 import { activeId, catalogEntries, existingTheme, readVersion, scanLibrary } from "../local-library.mjs";
 import { readProcess } from "../read-process.mjs";
+import { visiblePresets } from "../../core/preset-deletions.mjs";
 
 export class MacOSReadAdapter implements PlatformPort {
   readonly name = "macos";
@@ -39,7 +40,7 @@ export class MacOSReadAdapter implements PlatformPort {
     const candidates = result.themes.filter(theme => aliases.has(theme.ref.id.toLowerCase()));
     const chosen = candidates.find(theme => theme.ref.id.toLowerCase() === current?.toLowerCase())
       ?? candidates.find(theme => theme.ref.id.toLowerCase() === "preset-gothic-void-crusade") ?? candidates[0];
-    result.themes = result.themes.filter(theme => !aliases.has(theme.ref.id.toLowerCase()) || theme === chosen);
+    result.themes = await visiblePresets(this.stateRoot, result.themes.filter(theme => !aliases.has(theme.ref.id.toLowerCase()) || theme === chosen));
     return result;
   }
   async status(): Promise<PlatformStatus> {

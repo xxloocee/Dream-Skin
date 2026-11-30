@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { LibraryTransactions } from "../build/shared/core/library-transactions.mjs";
 import { recoveryEntry, recoveryPage, prepareRecovery, recoverLibrary } from "../build/shared/core/library-recovery.mjs";
-import { prepareDeletion, deleteTheme } from "../build/shared/core/theme-delete.mjs";
+import { prepareDeletion, deleteTheme, finishRemovalMetadata } from "../build/shared/core/theme-delete.mjs";
 import { treeSnapshot, treeRevision } from "../build/shared/core/managed-tree.mjs";
 import { readLocalTheme } from "../build/shared/core/local-files.mjs";
 import { themeDetails } from "../build/shared/core/theme-model.mjs";
@@ -110,17 +110,25 @@ test("post-rename interruption reconciles exact bytes without running import val
   assert.equal(result.error, null); assert.equal(result.libraryChanged, false); assert.equal(result.recoveryCompleted, true);
   assert.equal((await f.journals.read(value.operationId)).outcome.libraryChanged, true); assert.deepEqual(f.validations, []);
 });
-test("stage drift, protected state drift and decode failure retain stage and refuse publication", async t => {
-  for (const mutation of ["bytes", "protected", "decode"]) {
+test("stage drift and decode failure retain stage and refuse publication", async t => {
+  for (const mutation of ["bytes", "decode"]) {
     const f = await fixture(t), value = await f.staged(), prepared = await f.recovery(value, "finishImport");
     const file = path.join(f.journals.stage(value), "background.png");
     if (mutation === "bytes") await writeFile(file, "changed after confirmation");
-    if (mutation === "protected") f.status.activeId = value.theme.id;
     const result = await recoverLibrary(f.journals, f.adapter, prepared.command, prepared.fingerprint, f.validation,
       mutation === "decode" ? async () => { throw new Error("simulated decoder refusal"); } : f.validateMedia, f.recycle);
     assert.ok(result.error); assert.equal(result.recoveryCompleted, false); assert.equal(await present(file), true);
     assert.equal(await present(path.join(f.journals.root("library"), value.theme.id)), false);
   }
+});
+
+test("runtime state changes do not block confirmed import recovery", async t => {
+  const f = await fixture(t), value = await f.staged(), prepared = await f.recovery(value, "finishImport");
+  f.status.activeId = value.theme.id;
+  const result = await recoverLibrary(f.journals, f.adapter, prepared.command, prepared.fingerprint, f.validation, f.validateMedia, f.recycle);
+  assert.equal(result.error, null); assert.equal(result.recoveryCompleted, true);
+  assert.equal(await present(f.journals.stage(value)), false);
+  assert.equal(await present(path.join(f.journals.root("library"), value.theme.id)), true);
 });
 test("drift during media validation is rechecked before publication", async t => {
   const f = await fixture(t), value = await f.staged(), prepared = await f.recovery(value, "finishImport");
@@ -150,14 +158,33 @@ test("tampered journal stage identities and damaged receipts are rejected withou
   assert.equal(await readFile(filename, "utf8"), "{broken"); assert.equal(await present(f.journals.stage(value)), true);
   await writeFile(filename, original);
 });
-test("preset recycle failure reports pending cleanup and explicit recovery preserves its provenance", async t => {
-  const f = await fixture(t, "macos"), local = await f.theme("preset-removable"); await f.theme("preset-keep");
-  const expectedRevision = (await themeDetails(local)).revision, operationId = id();
+for (const platform of ["windows", "macos"]) test(`${platform}: preset deletion writes only a marker without staging or recycling its theme`, async t => {
+  const f = await fixture(t, platform), local = await f.theme("preset-removable"); await f.theme("preset-keep");
+  const before = treeRevision(await treeSnapshot(local.mediaRoot)), expectedRevision = (await themeDetails(local)).revision, operationId = id();
   const command = { method: "themes.delete", params: { operationId, theme: local.ref, expectedRevision } };
   const prepared = await prepareDeletion(f.journals, f.adapter, command);
   await f.journals.begin(operationId, "themes.delete", local.ref, expectedRevision);
-  const removed = await deleteTheme(f.journals, f.adapter, command, prepared.challenge.fingerprint, f.recycle);
-  assert.equal(removed.deleted, true); assert.equal(removed.cleanupPending, true); assert.equal(removed.error, null);
+  let recycled = false;
+  const removed = await deleteTheme(f.journals, f.adapter, command, prepared.challenge.fingerprint, async () => { recycled = true; });
+  assert.equal(removed.error, null); assert.equal(removed.deleted, true); assert.equal(removed.cleanupPending, false); assert.equal(recycled, false);
+  const marker = JSON.parse(await readFile(path.join(f.state, "deleted-presets", local.ref.id), "utf8"));
+  assert.equal(marker.id, local.ref.id); assert.ok(Number.isFinite(Date.parse(marker.deletedAt)));
+  assert.equal(treeRevision(await treeSnapshot(local.mediaRoot)), before);
+  await f.journals.finish(operationId, removed);
+  const value = await f.journals.read(operationId);
+  assert.equal(value.phase, "final"); assert.equal(value.deletion.kind, "marker"); assert.equal(value.stage, null); assert.equal(value.tree, null);
+  assert.equal(await recoveryEntry(f.journals, value), null);
+});
+test("legacy preset directory deletion with pending recycle recovers while preserving its provenance", async t => {
+  const f = await fixture(t, "macos"), local = await f.theme("preset-removable"); await f.theme("preset-keep");
+  const expectedRevision = (await themeDetails(local)).revision, operationId = id();
+  // Older managers moved the directory before recording a failed recycle.
+  const legacy = await f.journals.begin(operationId, "themes.delete", local.ref, expectedRevision);
+  legacy.tree = await treeSnapshot(local.mediaRoot); legacy.deletion = { kind: "directory", originalName: local.ref.id, catalogHash: null, catalogAfter: null };
+  legacy.stage = { location: "state", name: ".manager-library-delete-" + operationId.split(":")[1] };
+  await rename(local.mediaRoot, f.journals.stage(legacy)); legacy.phase = "removed"; await f.journals.write(legacy);
+  await finishRemovalMetadata(f.journals, legacy);
+  const removed = { libraryChanged: true, resultTheme: local.ref, resultRevision: expectedRevision, deleted: true, cleanupPending: true, error: null };
   await f.journals.finish(operationId, removed);
   const value = await f.journals.read(operationId), stage = f.journals.stage(value);
   assert.equal(value.phase, "removed"); assert.equal(await present(stage), true);

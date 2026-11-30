@@ -54,7 +54,7 @@ const stableTestidLiteral = (testid) => {
   return JSON.stringify(`[data-testid="${testid}"]`);
 };
 const operationUiExpression = (action, token, state, message) => sharedOperationUiExpression(action, token, state, message, selectorLiteral);
-const SKIN_VERSION = "3.4.3";
+const SKIN_VERSION = "3.4.4";
 // .github/workflows/ci.yml's version-consistency check greps this file for a
 // literal `const SKIN_VERSION = "...";` line, so the export stays a separate
 // statement rather than an inline `export const`.
@@ -135,7 +135,7 @@ function parseArgs(argv) {
     reload: false,
     opacityOnly: false,
     visualVerification: false,
-    themeDir: null,
+    themeDir: path.join(os.homedir(), "Library", "Application Support", "CodexDreamSkinStudio", "theme"),
     operationState: null,
     operationAck: null,
     operationKind: null,
@@ -388,122 +388,134 @@ async function runFinishOperation(options) {
 
 async function runOneShot(options) {
   const connected = await connectCodexTargets(options.port, options.timeoutMs);
-  const operationToken = options.mode === "once" || options.mode === "remove"
-    ? options.operationToken ?? nextOperationToken()
-    : null;
-  if (operationToken) {
-    const message = options.mode === "remove" ? "正在暂停皮肤…" : "正在准备皮肤…";
-    const action = options.operationToken ? presentOperationUi : (session, token, state, text) =>
-      bestEffortOperationUi(session, "show", token, state, text);
-    await Promise.all(connected.map(({ session }) => action(
-      session, operationToken, "loading", message,
-    )));
-  }
-  let loaded = null;
   try {
-    loaded = (options.mode === "once" || options.mode === "verify" || options.reload)
-      ? await loadPayload(options.themeDir)
+    const operationToken = options.mode === "once" || options.mode === "remove"
+      ? options.operationToken ?? nextOperationToken()
       : null;
-  } catch (error) {
     if (operationToken) {
-      await Promise.all(connected.map(({ session }) => presentOperationUi(
-        session, operationToken, "error", "皮肤准备失败",
+      const message = options.mode === "remove" ? "正在暂停皮肤…" : "正在准备皮肤…";
+      const action = options.operationToken ? presentOperationUi : (session, token, state, text) =>
+        bestEffortOperationUi(session, "show", token, state, text);
+      await Promise.all(connected.map(({ session }) => action(
+        session, operationToken, "loading", message,
       )));
     }
-    for (const { session } of connected) session.close();
-    throw error;
-  }
-  const results = [];
-  let screenshotCaptured = false;
-
-  for (const { target, session, probe } of connected) {
-    let opacity = null;
+    let loaded = null;
     try {
-      if (options.mode === "remove") await removeFromSession(session);
-      else if (options.mode === "once") {
-        await bestEffortOperationUi(
-          session, "update", operationToken, "loading", `正在应用「${loaded.theme.name}」…`,
-        );
-        opacity = await applyLoadedToSession(session, loaded, { opacityOnly: options.opacityOnly });
-      }
-
-      if (options.reload) {
-        await session.send("Page.reload", { ignoreCache: true });
-        await new Promise((resolve) => setTimeout(resolve, 1600));
-        if (options.mode !== "remove") {
-          if (operationToken) {
-            await presentOperationUi(
-              session, operationToken, "loading", `正在应用「${loaded.theme.name}」…`,
-            );
-          }
-          opacity = await applyLoadedToSession(session, loaded);
-        }
-      }
-
-      if (operationToken) {
-        await presentOperationUi(
-          session,
-          operationToken,
-          "loading",
-          options.mode === "remove" ? "正在确认皮肤已暂停…" : "正在检查显示效果…",
-        );
-      }
-      const result = (options.mode === "remove" || options.mode === "verify-removed")
-        ? await verifyRemovedSession(session)
-        : await waitForVerifiedSession(
-          session,
-          options.timeoutMs,
-          loaded?.theme.id ?? null,
-          loaded?.revision ?? null,
-          500,
-          false,
-          options.visualVerification,
-        );
-      results.push({ targetId: target.id, markers: probe?.markers, result, ...(opacity ? { opacity } : {}) });
-      if (operationToken) {
-        const passed = options.mode === "remove" ? result === true : result?.pass;
-        await presentOperationUi(
-          session,
-          operationToken,
-          passed ? "success" : "error",
-          passed
-            ? options.mode === "remove" ? "皮肤已暂停" : `已应用「${loaded.theme.name}」`
-            : options.mode === "remove" ? "暂停校验失败" : "显示校验失败",
-        );
-      }
-
-      if (options.screenshot && !screenshotCaptured) {
-        if (operationToken) {
-          await bestEffortOperationUi(session, "hide", operationToken, "loading", "");
-        }
-        await capture(session, options.screenshot);
-        screenshotCaptured = true;
-      }
+      loaded = (options.mode === "once" || options.mode === "verify" || options.reload)
+        ? await loadPayload(options.themeDir)
+        : null;
     } catch (error) {
-      if (operationToken) {
-        await presentOperationUi(
-          session,
-          operationToken,
-          "error",
-          options.mode === "remove" ? "暂停失败，请重试" : "应用失败，请重试",
-        );
+      const cleanupResults = [];
+      if (options.mode === "once" || options.reload) {
+        cleanupResults.push(...await Promise.allSettled(connected.map(({ session }) => removeFromSession(session))));
       }
-      results.push({
-        targetId: target.id,
-        markers: probe?.markers,
-        ...(opacity ? { opacity } : {}),
-        error: error.message,
-        result: null,
-      });
-    } finally {
-      session.close();
+      if (operationToken) {
+        cleanupResults.push(...await Promise.allSettled(connected.map(({ session }) => presentOperationUi(
+          session, operationToken, "error", "皮肤准备失败",
+        ))));
+      }
+      const cleanupErrors = cleanupResults.filter(result => result.status === "rejected").map(result => result.reason);
+      if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], "Theme preparation and session cleanup both failed.");
+      throw error;
     }
-  }
+    const results = [];
+    let screenshotCaptured = false;
 
-  console.log(JSON.stringify({ mode: options.mode, version: SKIN_VERSION, port: options.port, targets: results }, null, 2));
-  const failed = results.length === 0 || results.some((item) =>
-    item.error || (["remove", "verify-removed"].includes(options.mode) ? item.result !== true : !item.result?.pass));
-  if (failed) process.exitCode = 2;
+    for (const { target, session, probe } of connected) {
+      let opacity = null;
+      try {
+        if (options.mode === "remove") await removeFromSession(session);
+        else if (options.mode === "once") {
+          await bestEffortOperationUi(
+            session, "update", operationToken, "loading", `正在应用「${loaded.theme.name}」…`,
+          );
+          opacity = await applyLoadedToSession(session, loaded, { opacityOnly: options.opacityOnly });
+        }
+
+        if (options.reload) {
+          await session.send("Page.reload", { ignoreCache: true });
+          await new Promise((resolve) => setTimeout(resolve, 1600));
+          if (options.mode !== "remove") {
+            if (operationToken) {
+              await presentOperationUi(
+                session, operationToken, "loading", `正在应用「${loaded.theme.name}」…`,
+              );
+            }
+            opacity = await applyLoadedToSession(session, loaded);
+          }
+        }
+
+        if (operationToken) {
+          await presentOperationUi(
+            session,
+            operationToken,
+            "loading",
+            options.mode === "remove" ? "正在确认皮肤已暂停…" : "正在检查显示效果…",
+          );
+        }
+        const result = (options.mode === "remove" || options.mode === "verify-removed")
+          ? await verifyRemovedSession(session)
+          : await waitForVerifiedSession(
+            session,
+            options.timeoutMs,
+            loaded?.theme.id ?? null,
+            loaded?.revision ?? null,
+            500,
+            false,
+            options.visualVerification,
+          );
+        results.push({ targetId: target.id, markers: probe?.markers, result, ...(opacity ? { opacity } : {}) });
+        if ((options.mode === "once" || options.reload) && result?.pass !== true) await removeFromSession(session);
+        if (operationToken) {
+          const passed = options.mode === "remove" ? result === true : result?.pass;
+          await presentOperationUi(
+            session,
+            operationToken,
+            passed ? "success" : "error",
+            passed
+              ? options.mode === "remove" ? "皮肤已暂停" : `已应用「${loaded.theme.name}」`
+              : options.mode === "remove" ? "暂停校验失败" : "显示校验失败",
+          );
+        }
+
+        if (options.screenshot && !screenshotCaptured) {
+          if (operationToken) {
+            await bestEffortOperationUi(session, "hide", operationToken, "loading", "");
+          }
+          await capture(session, options.screenshot);
+          screenshotCaptured = true;
+        }
+      } catch (error) {
+        if (options.mode === "once" || options.reload) {
+          try { await removeFromSession(session); }
+          catch (cleanupError) { error = new AggregateError([error, cleanupError], "Theme application and native panel cleanup both failed."); }
+        }
+        if (operationToken) {
+          await presentOperationUi(
+            session,
+            operationToken,
+            "error",
+            options.mode === "remove" ? "暂停失败，请重试" : "应用失败，请重试",
+          );
+        }
+        results.push({
+          targetId: target.id,
+          markers: probe?.markers,
+          ...(opacity ? { opacity } : {}),
+          error: error.message,
+          result: null,
+        });
+      }
+    }
+
+    console.log(JSON.stringify({ mode: options.mode, version: SKIN_VERSION, port: options.port, targets: results }, null, 2));
+    const failed = results.length === 0 || results.some((item) =>
+      item.error || (["remove", "verify-removed"].includes(options.mode) ? item.result !== true : !item.result?.pass));
+    if (failed) process.exitCode = 2;
+  } finally {
+    for (const { session } of connected) session.close();
+  }
 }
 
 export function earlyPayloadFor(payload, revision) {
@@ -577,6 +589,52 @@ function isFreshBusyOperation(operation) {
   return ageSeconds >= -5 && ageSeconds <= maxAgeSeconds;
 }
 
+async function persistNativePanelState(options, isCurrent, cleanup) {
+  if (!isCurrent()) return false;
+  if (!options.operationState) { await cleanup(); return isCurrent(); }
+  const directory = path.dirname(options.operationState);
+  const lock = path.join(directory, ".operation-state.lock");
+  for (let attempt = 0; ; attempt++) {
+    const operation = await readOperationState(options.operationState);
+    if (isFreshBusyOperation(operation) || !isCurrent(operation)) return false;
+    try { await fs.mkdir(lock, { mode: 0o700 }); break; }
+    catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (attempt === 49) throw new Error("Native panel state could not acquire the operation-state write lock.");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+  const file = path.join(directory, "state.json");
+  const temporary = `${file}.${process.pid}.native.tmp`;
+  try {
+    // Native publication must not reclaim this lock during a long CDP cleanup.
+    await fs.writeFile(path.join(lock, "owner"), String(process.pid), { mode: 0o600 });
+    // Serialize with native operation publication, without taking over its
+    // applying/pausing transaction or its control ACK.
+    const operation = await readOperationState(options.operationState);
+    if (isFreshBusyOperation(operation) || !isCurrent(operation)) return false;
+    const state = JSON.parse(await fs.readFile(file, "utf8"));
+    if (state.injectorPid !== process.pid || state.port !== options.port ||
+        state.injectorPath !== scriptPath || state.nodePath !== process.execPath || !isCurrent()) return false;
+    await cleanup();
+    if (!isCurrent()) return false;
+    state.session = "paused";
+    state.injectorMode = "control";
+    state.pausedAt = state.updatedAt = new Date().toISOString();
+    delete state.appliedThemeId;
+    delete state.appliedThemeName;
+    delete state.verifiedAt;
+    await fs.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+    if (!isCurrent()) return false;
+    await fs.rename(temporary, file);
+    return true;
+  } finally {
+    await fs.rm(temporary, { force: true });
+    await fs.rm(path.join(lock, "owner"), { force: true });
+    await fs.rmdir(lock);
+  }
+}
+
 async function watchOperationState(statePath, onState) {
   if (!statePath) return () => {};
   const directory = path.dirname(statePath);
@@ -634,10 +692,16 @@ async function watchOperationState(statePath, onState) {
 }
 
 async function runWatch(options) {
-  let current = await loadPayload(options.themeDir);
+  let current = null;
+  try { current = await loadPayload(options.themeDir); }
+  catch (error) { console.error(`[dream-skin] theme unavailable: ${error.message}; showing the native panel`); }
   let desiredPayload = current;
   let desiredOpacityOnly = false;
   const lifecycle = new WatcherLifecycle({ sessionFor: (record) => record.session });
+  if (!current) {
+    lifecycle.transition("control");
+    await runOneShot({ ...options, mode: "remove" });
+  }
   const sessions = lifecycle.sessions;
   const discoveryRetry = new DiscoveryRetry();
   const rejected = new Set();
@@ -645,6 +709,8 @@ async function runWatch(options) {
   let reloadChain = Promise.resolve();
   let operationSignalChain = Promise.resolve();
   let activeOperation = null;
+  let applyGeneration = 0;
+  let observedOperationToken = null;
   let pauseRecovery = null;
   let wakeControlWait = null;
   let powerSuspended = false;
@@ -782,11 +848,13 @@ async function runWatch(options) {
       // Reuse the refresh queue so a visibility event cannot race a theme change.
       reloadChain = reloadChain.then(async () => {
         if (!record.waitingForVisibility || !lifecycle.canMutate() || !lifecycle.owns(id, session)) return;
+        const failureEpoch = lifecycle.epoch, failureGeneration = applyGeneration;
         beginTargetSetup();
         try { await record.resumeSetup(); }
         catch (error) {
-          if (!lifecycle.owns(id, session)) return;
+          if (!lifecycle.owns(id, session) || lifecycle.epoch !== failureEpoch || applyGeneration !== failureGeneration) return;
           await bestEffortOperationUi(session, "update", record.operationToken, "error", "应用失败，未通过显示校验");
+          if (!await showNativePanel(failureEpoch, failureGeneration)) return;
           await removeEarly(record);
           session.close(); sessions.delete(id);
           console.error(`[dream-skin] inject failed for ${id}: ${error.message}`);
@@ -812,50 +880,64 @@ async function runWatch(options) {
     sessions.clear();
   };
 
+  const showNativePanel = async (expectedEpoch = lifecycle.epoch, expectedGeneration = applyGeneration) => {
+    const acceptsFailure = () => !lifecycle.stopping && lifecycle.epoch === expectedEpoch && applyGeneration === expectedGeneration &&
+      !(activeOperation && isFreshBusyOperation(activeOperation));
+    if (!acceptsFailure()) return false;
+    let cleanupOperation = null;
+    if (options.operationState) {
+      const operation = await readOperationState(options.operationState);
+      // Native publication may precede the filesystem watch callback. An old
+      // rejection cannot remove an apply that is already running or succeeded.
+      if (isFreshBusyOperation(operation) || operation.status === "success" && operation.token !== observedOperationToken || !acceptsFailure()) return false;
+      cleanupOperation = operation;
+    }
+    const cleanupEpoch = lifecycle.transition("control", { invalidate: true });
+    const isCurrent = operation => lifecycle.controlOnly && lifecycle.epoch === cleanupEpoch && applyGeneration === expectedGeneration &&
+      !(activeOperation && isFreshBusyOperation(activeOperation)) &&
+      (!operation || operation.token === cleanupOperation?.token && operation.status === cleanupOperation?.status);
+    return persistNativePanelState(options, isCurrent, async () => {
+      desiredPayload = null;
+      desiredOpacityOnly = false;
+      const cleanupResults = await Promise.allSettled([...sessions.values()].map(async record => {
+        if (!isCurrent()) return;
+        try { await invalidateEarly(record, { strict: true }); }
+        finally { if (!record.session.closed && isCurrent()) await removeFromSession(record.session); }
+      }));
+      // Keep publication locked until every started CDP cleanup has finished,
+      // including when another window already rejected its cleanup.
+      const failedCleanup = cleanupResults.find(result => result.status === "rejected");
+      if (failedCleanup) throw failedCleanup.reason;
+    });
+  };
+
   const restoreAfterAbortedPause = async (operation) => {
     if (lifecycle.stopping) return;
-    lifecycle.transition("full", { invalidate: true });
-    pauseRecovery = {
-      token: operation.token,
-      message: operation.message || "暂停失败，原皮肤已恢复",
-    };
-    releaseControlSessions();
+    await showNativePanel();
     wakeControlLoop();
   };
 
   const refreshPayload = async () => {
     if (lifecycle.stopping) return;
     const refreshEpoch = lifecycle.epoch;
+    const refreshGeneration = applyGeneration;
     await waitForTargetSetups(options.timeoutMs);
     if (lifecycle.stopping || lifecycle.epoch !== refreshEpoch) return;
     let next;
     try {
       next = await loadPayload(options.themeDir);
     } catch (error) {
-      await Promise.all([...sessions.entries()].filter(([id, record]) =>
-        record.ready === true && !record.session.closed && lifecycle.owns(id, record.session)).map(async ([id, record]) => {
-        if (record.session.closed || !lifecycle.owns(id, record.session)) return;
-        const externalOperation = activeOperation;
-        const operationToken = externalOperation?.token ?? nextOperationToken();
-        record.operationToken = operationToken;
-        record.operationExternal = Boolean(externalOperation);
-        await presentOperationUi(
-          record.session,
-          operationToken,
-          externalOperation ? "loading" : "error",
-          externalOperation ? "正在准备主题…" : "主题读取失败，当前皮肤未改变",
-        );
-      }));
+      await showNativePanel(refreshEpoch, refreshGeneration);
       throw error;
     }
-    const desiredChanged = next.revision !== desiredPayload.revision;
+    const desiredChanged = next.revision !== desiredPayload?.revision;
     if (desiredChanged) {
-      desiredOpacityOnly = desiredPayload.theme?.artMetadata?.video === true && next.theme?.artMetadata?.video === true &&
+      desiredOpacityOnly = desiredPayload?.theme?.artMetadata?.video === true && next.theme?.artMetadata?.video === true &&
         desiredPayload.theme.id === next.theme.id && typeof desiredPayload.theme.opacityUpdateKey === "string" &&
         /^[a-f0-9]{64}$/.test(desiredPayload.theme.opacityUpdateKey) && desiredPayload.theme.opacityUpdateKey === next.theme.opacityUpdateKey;
     }
     desiredPayload = next;
-    if (next.revision === current.revision && !desiredChanged) return;
+    if (next.revision === current?.revision && !desiredChanged) return;
     if (!lifecycle.canMutate(refreshEpoch)) {
       current = next;
       console.log(`[dream-skin] staged theme ${current.theme.id} while skin is paused`);
@@ -919,7 +1001,10 @@ async function runWatch(options) {
         console.error(`[dream-skin] theme refresh failed: ${error.message}`);
       }
     }
-    if (failures) throw new Error(`Theme refresh failed for ${failures} renderer(s); the revision remains pending`);
+    if (failures) {
+      await showNativePanel(refreshEpoch, refreshGeneration);
+      throw new Error(`Theme refresh failed for ${failures} renderer(s); showing the native panel`);
+    }
     current = next;
     if (!lifecycle.canMutate(refreshEpoch)) return;
     console.log(`[dream-skin] refreshed theme ${current.theme.id} (${current.timings.buildMs}ms)`);
@@ -942,8 +1027,11 @@ async function runWatch(options) {
       if (lifecycle.stopping) return;
       const previousOperation = activeOperation?.token === operation.token ? activeOperation : null;
       const busy = isFreshBusyOperation(operation);
+      observedOperationToken = operation.token;
+      if (operation.status === "success") applyGeneration++;
       if (pauseRecovery && pauseRecovery.token !== operation.token) pauseRecovery = null;
       if (busy) {
+        if (operation.status === "applying" && !previousOperation) applyGeneration++;
         activeOperation = operation;
         wakeControlLoop();
       }
@@ -982,6 +1070,21 @@ async function runWatch(options) {
           operation.message || (state === "error" ? "操作失败，请重试" : "操作已完成"),
         );
       }));
+      if (operation.status === "failed" && !activeOperation) await showNativePanel();
+      if (operation.status === "success" && !activeOperation && lifecycle.controlOnly) {
+        // A successful explicit hot apply has already verified this publication.
+        // A short apply can finish before the filesystem watcher samples applying.
+        // Re-enable discovery for its payload; file changes alone stay disabled.
+        await reloadChain.catch(() => {});
+        await waitForTargetSetups();
+        const applied = await loadPayload(options.themeDir);
+        current = applied;
+        desiredPayload = applied;
+        desiredOpacityOnly = false;
+        releaseControlSessions();
+        lifecycle.transition("full", { invalidate: true });
+        wakeControlLoop();
+      }
       if (busy && operation.status === "pausing") {
         await reloadChain.catch(() => {});
         await waitForTargetSetups();
@@ -1038,7 +1141,7 @@ async function runWatch(options) {
           releaseControlSessions();
         }
       }
-      if (lifecycle.controlOnly && !activeOperation) {
+      if (lifecycle.controlOnly && (!activeOperation || activeOperation.status === "applying")) {
         releaseControlSessions();
         await waitForControlOperation();
         continue;
@@ -1059,7 +1162,7 @@ async function runWatch(options) {
         await new Promise((resolve) => setTimeout(resolve, retryMs));
         continue;
       }
-      if (lifecycle.controlOnly && !activeOperation) {
+      if (lifecycle.controlOnly && (!activeOperation || activeOperation.status === "applying")) {
         releaseControlSessions();
         continue;
       }
@@ -1083,6 +1186,7 @@ async function runWatch(options) {
         let session;
         let record;
         let connectionEpoch;
+        let connectionGeneration;
         let recoveryOperation = cycleRecovery;
         // Do not start a target while a queued refresh is waiting for setup to finish.
         while (!lifecycle.stopping) {
@@ -1091,11 +1195,16 @@ async function runWatch(options) {
           if (pendingRefresh === reloadChain) break;
         }
         if (lifecycle.stopping) break;
+        if (lifecycle.controlOnly && activeOperation?.status === "applying") break;
         if (sessions.has(target.id)) continue;
         beginTargetSetup();
         try {
           session = await connectTarget(target, options.port);
           if (lifecycle.stopping) throw new Error("Watcher stopped during renderer setup");
+          if (lifecycle.controlOnly && activeOperation?.status === "applying") {
+            session.close();
+            break;
+          }
           record = {
             session,
             ready: false,
@@ -1106,20 +1215,23 @@ async function runWatch(options) {
             operationExternal: false,
           };
           connectionEpoch = lifecycle.epoch;
+          connectionGeneration = applyGeneration;
           sessions.set(target.id, record);
           await queuePowerState(record);
           session.on("Page.loadEventFired", () => {
             if (!lifecycle.canMutate() || !lifecycle.owns(target.id, session)) return;
-            if (!record.needsLoadFallback && !desiredPayload.mediaFilePath) return;
+            if (!record.needsLoadFallback && !desiredPayload?.mediaFilePath) return;
             const fallbackEpoch = lifecycle.epoch;
+            const fallbackGeneration = applyGeneration;
             setTimeout(() => {
               if (!lifecycle.canMutate(fallbackEpoch) || !lifecycle.owns(target.id, session)
-                || (!record.needsLoadFallback && !desiredPayload.mediaFilePath)) return;
+                || (!record.needsLoadFallback && !desiredPayload?.mediaFilePath)) return;
               const payload = desiredPayload;
               const operation = (record.needsLoadFallback || payload.theme?.artMetadata?.video)
                 ? applyLoadedToSession(session, payload)
                 : bindMediaFileToSession(session, payload);
-              operation.catch((error) => {
+              operation.catch(async (error) => {
+                await showNativePanel(fallbackEpoch, fallbackGeneration);
                 console.error(`[dream-skin] fallback reinject failed: ${error.message}`);
               });
             }, 0);
@@ -1160,8 +1272,15 @@ async function runWatch(options) {
             continue;
           }
           rejected.delete(target.id);
+          if (lifecycle.controlOnly && activeOperation?.status === "applying") {
+            await removeEarly(record);
+            session.close();
+            sessions.delete(target.id);
+            break;
+          }
           if (!lifecycle.canMutate(connectionEpoch) || pausing) {
             await invalidateEarly(record);
+            await removeFromSession(session);
           }
           if (lifecycle.controlOnly && !initialOperation) {
             console.log(`[dream-skin] connected control-only target ${target.id}`);
@@ -1294,7 +1413,18 @@ async function runWatch(options) {
               );
             }
           }
-          if (record) await removeEarly(record);
+          if (record) {
+            if (lifecycle.epoch !== connectionEpoch || applyGeneration !== connectionGeneration) {
+              await removeEarly(record);
+              session.close();
+              if (sessions.get(target.id) === record) sessions.delete(target.id);
+              continue;
+            }
+            if (!(lifecycle.controlOnly && activeOperation?.status === "applying")) {
+              await showNativePanel(connectionEpoch, connectionGeneration);
+            }
+            await removeEarly(record);
+          }
           session?.close();
           sessions.delete(target.id);
           console.error(`[dream-skin] inject failed for ${target.id}: ${error.message}`);

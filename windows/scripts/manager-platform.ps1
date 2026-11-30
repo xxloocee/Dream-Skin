@@ -92,6 +92,7 @@ $previousHeld = $env:CODEX_DREAM_SKIN_RECOVERY_LOCK_HELD
 $effects = [ordered]@{ themeCommitted = $false; rendererApplied = $false; codexRestarted = $false }
 $committedRevision = $null
 $rendererUnavailable = $false
+$applyStarted = $false
 if ($Action -eq 'Pause') { $effects.pausedCommitted = $false; $effects.rendererRemoved = $false }
 if ($Action -eq 'Restore') {
   $effects.pausedCommitted = $false; $effects.rendererRemoved = $false
@@ -144,7 +145,7 @@ try {
     return
   }
   if ($Action -eq 'Pause') {
-    if ($request.runtimeCommand.method -ne 'skin.pause') { throw 'Invalid pause descriptor.' }
+    if ($request.runtimeCommand.method -notin @('skin.pause','skin.reset')) { throw 'Invalid removal descriptor.' }
     $null = Invoke-ManagerRuntimeWorker -Mode 'check' -Probe $before
     $effects.pausedCommitted = $null
     $null = Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot
@@ -174,11 +175,12 @@ try {
     if ($request.schemaVersion -ne 1 -or "$($request.preflightFingerprint)" -cne "$($before.fingerprint)" -or
         ($before.recoveryRequired -and -not $recoverSession) -or (($upgrade -or $before.startRequired -or ($recoverSession -and $before.recoveryRequired)) -and $request.confirmed -ne $true)) { throw 'Manager precondition changed.' }
     $snapshot = Invoke-ManagerPlatformWorker -Mode 'prepare'
-    if ($null -ne $request.runtimeCommand) { $effects.pausedCommitted = $null; $effects.rendererRemoved = $false }
     $applyArguments = @('-Action','ApplyTheme','-SkillRoot',$SkillRoot,'-StateRoot',$StateRoot,'-ThemeDirectory',"$($snapshot.directory)")
     if ($null -ne $request.refresh -and $request.refresh.opacityOnly -eq $true) { $applyArguments += @('-OpacityOnly','-RefreshRequestPath',$RequestPath) }
     # From this boundary the old flow may already have changed the renderer,
     # even when its process later reports failure. Only verify can claim true.
+    $applyStarted = $true
+    if ($null -ne $request.runtimeCommand) { $effects.pausedCommitted = $null; $effects.rendererRemoved = $false }
     $effects.rendererApplied = $null
     if ($upgrade -or $before.startRequired -or $before.reconnectRequired -or ($recoverSession -and $before.recoveryRequired)) {
       if ($upgrade) { $effects.runtimeUpgraded = $null }
@@ -248,7 +250,21 @@ try {
   try { Add-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'CodexDreamSkin\manager-platform-error.log') -Value ("[{0}] {1}: {2}`n{3}" -f (Get-Date).ToString('o'), $Action, $_.Exception.Message, $_.ScriptStackTrace) -Encoding UTF8 } catch {}
   # Unknown effects remain unknown; do not turn a post-commit failure into a
   # claim that no theme was saved or that a restart succeeded.
-  [ordered]@{ effects = $effects; committedRevision = $committedRevision; verifiedRendererRevision = $null; runtimeSessionId = $null } | ConvertTo-Json -Compress
+  if ($applyStarted -and $null -ne $lock) {
+    $effects.rendererApplied = $false
+    $effects.pausedCommitted = $null; $effects.rendererRemoved = $null
+    try {
+      $null = Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot
+      $effects.pausedCommitted = [bool](Test-DreamSkinPaused -StateRoot $StateRoot)
+      $removal = Invoke-DreamSkinLiveRemove -StateRoot $StateRoot
+      if ($removal.Removed) { $effects.rendererRemoved = $true }
+      else {
+        $failedProbe = Get-ManagerPlatformProbe
+        $rendererUnavailable = -not [bool]$failedProbe.processRunning -and -not $failedProbe.runtimeSessionId
+      }
+    } catch {}
+  }
+  [ordered]@{ effects = $effects; rendererUnavailable = $rendererUnavailable; committedRevision = $committedRevision; verifiedRendererRevision = $null; runtimeSessionId = $null } | ConvertTo-Json -Compress
 } finally {
   if ($verifyPath) { try { [IO.File]::Delete($verifyPath) } catch {} }
   if ($null -eq $previousHeld) { Remove-Item Env:CODEX_DREAM_SKIN_RECOVERY_LOCK_HELD -ErrorAction SilentlyContinue }

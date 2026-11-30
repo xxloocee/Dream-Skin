@@ -82,6 +82,9 @@ $appearanceTransaction = $null
 $appearanceRecovery = 'not-needed'
 $applyingSelectedTheme = $ThemeApplyArguments.Count -gt 0
 $selectedThemePublished = $false
+# Preflight rejection must not remove an existing publication. Cleanup starts
+# with this attempt's session/theme effects and ends when ownership is released.
+$cleanupOwnStartup = $false
 if ($applyingSelectedTheme -and ($CheckOnly -or $ConnectOnly -or $ReconnectOnly -or $ForegroundInjector)) {
   throw 'Selected theme startup cannot be combined with check-only, connection-only, or foreground mode.'
 }
@@ -124,7 +127,15 @@ try {
     # catalog/UI copy. Missing or invalid active state requires manual repair.
     $null = Read-DreamSkinTheme -ThemeDirectory $themePaths.Active
   } elseif (-not $CheckOnly) {
-    $themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot
+    $themePaths = Initialize-DreamSkinThemeStore -SkillRoot (Split-Path -Parent $PSScriptRoot) -StateRoot $StateRoot -PrepareOnly:$applyingSelectedTheme
+    if (-not $applyingSelectedTheme -and -not $ConnectOnly -and -not (Test-Path -LiteralPath (Join-Path $themePaths.Active 'theme.json') -PathType Leaf)) {
+      $cleanupOwnStartup = $true
+      Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot | Out-Null
+      $removal = Invoke-DreamSkinLiveRemove -StateRoot $StateRoot
+      if ($removal.Attempted -and -not $removal.Removed) { throw 'The native Codex panel could not be confirmed.' }
+      Write-Host 'No skin is selected. Codex keeps its original panel.'
+      return
+    }
   }
 
   $previousState = Read-DreamSkinState -Path $StatePath
@@ -253,6 +264,7 @@ try {
         throw 'DREAM_SKIN_RESTART_REQUIRED: The confirmed Codex process/session changed before restart.'
       }
     }
+    $cleanupOwnStartup = $true
     Stop-DreamSkinCodex -Codex $codexToStop -AllowForce
     $closedExistingCodex = $true
     if ($ManagerRestarted) { $ManagerRestarted.Value = $true }
@@ -270,6 +282,7 @@ try {
     if ($pendingAppearanceTransaction) {
       $startFailureCategory = 'state-reconciliation-failed'
       try {
+        $cleanupOwnStartup = $true
         $pendingRecovery = Resolve-DreamSkinPendingAppearanceTransaction `
           -ConfigPath $ConfigPath -BackupPath $BackupPath
         if ($null -ne $pendingRecovery -and
@@ -300,6 +313,7 @@ try {
       # active theme before launching (config writes race the app while it runs).
       try {
         if (-not $ConnectOnly -and -not $ReconnectOnly) {
+          $cleanupOwnStartup = $true
           $appearanceTransaction = Install-DreamSkinBaseTheme `
             -ConfigPath $ConfigPath -BackupPath $BackupPath `
             -AppearanceTheme $(if ($applyingSelectedTheme) { $RequestedThemeAppearance } else {
@@ -332,6 +346,7 @@ try {
         Get-DreamSkinCodexProcesses -Codex $codex | ForEach-Object { [int]$_.ProcessId }
       )
       $startFailureCategory = 'cdp-launch-failed'
+      $cleanupOwnStartup = $true
       $debugLaunch = Start-DreamSkinCodexForDebugging -Codex $codex -Arguments $arguments `
         -Port $Port -PreserveProcessIds $debugLaunchBaselineProcessIds
       $launchedWithCdp = $true
@@ -396,6 +411,7 @@ try {
   $startFailureCategory = 'state-reconciliation-failed'
   $pauseCleared = $false
   try {
+    $cleanupOwnStartup = $true
     $recordedInjectorStopped = Stop-DreamSkinRecordedInjector -State $previousState
     if (-not $recordedInjectorStopped) {
       $staleStatePath = Archive-DreamSkinStateFile -Path $StatePath
@@ -456,6 +472,33 @@ try {
     return
   }
 
+  function New-DreamSkinWatcherState {
+    param([object]$Process, [string]$StartedAt)
+    return [pscustomobject]@{
+      schemaVersion = 3
+      platform = 'windows'
+      port = $Port
+      injectorPid = $Process.Id
+      injectorStartedAt = $StartedAt
+      injectorPath = $Injector
+      nodePath = $node.Path
+      nodeVersion = $node.Version
+      runtimeFingerprint = if (Get-Command Get-DreamSkinRuntimeFingerprint -CommandType Function -ErrorAction SilentlyContinue) {
+        Get-DreamSkinRuntimeFingerprint -SkillRoot (Split-Path -Parent $PSScriptRoot)
+      } else { '' }
+      codexExe = $codex.Executable
+      codexPackageRoot = $codex.PackageRoot
+      codexPackageFullName = $codex.PackageFullName
+      codexPackageFamilyName = $codex.PackageFamilyName
+      codexVersion = $codex.Version
+      browserId = $cdpIdentity.BrowserId
+      profilePath = $ProfilePath
+      themeDir = $themePaths.Active
+      pauseFile = $themePaths.PauseFile
+      createdAt = (Get-Date).ToUniversalTime().ToString('o')
+    }
+  }
+
   if ($ForegroundInjector) {
     $startFailureCategory = 'injector-start-failed'
     $foregroundStopwatch = $null
@@ -463,22 +506,38 @@ try {
     $foregroundLockReleased = $false
     $foregroundBaselinePause = $null
     $foregroundBaselineFingerprint = $null
+    $foregroundPublicationPath = Join-Path $StateRoot 'manager-operations\current.json'
+    $foregroundBaselinePublication = $null
+    $foregroundDaemon = $null
+    $foregroundState = $null
     try {
-      Remove-Item -LiteralPath $StatePath -Force -ErrorAction SilentlyContinue
       $foregroundBaselinePause = [bool](Test-DreamSkinPaused -StateRoot $StateRoot)
       $foregroundBaselineFingerprint = Get-DreamSkinThemeRuntimeContentFingerprint `
         -ThemeDirectory $themePaths.Active
+      $foregroundBaselinePublication = if (Test-Path -LiteralPath $foregroundPublicationPath -PathType Leaf) {
+        Read-DreamSkinUtf8File -Path $foregroundPublicationPath
+      } else { $null }
       if ($null -ne $appearanceTransaction) {
         Complete-DreamSkinAppearanceTransaction `
           -BackupPath $BackupPath -Transaction $appearanceTransaction
       }
+      $foregroundArgs = @((ConvertTo-DreamSkinProcessArgument -Value $Injector), '--watch', '--port', "$Port",
+        '--browser-id', $cdpIdentity.BrowserId, '--theme-dir',
+        (ConvertTo-DreamSkinProcessArgument -Value $themePaths.Active), '--pause-file',
+        (ConvertTo-DreamSkinProcessArgument -Value $themePaths.PauseFile))
+      # Inherit the console handles; no redirected output pumps outlive startup.
+      $foregroundDaemon = Start-Process -FilePath $node.Path -ArgumentList $foregroundArgs -NoNewWindow -PassThru
+      $foregroundStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $foregroundDaemon.Id
+      if (-not $foregroundStartedAt) { throw 'The foreground injector process identity could not be recorded safely.' }
+      $foregroundState = New-DreamSkinWatcherState -Process $foregroundDaemon -StartedAt $foregroundStartedAt
+      Write-DreamSkinState -Path $StatePath -State $foregroundState
       Exit-DreamSkinOperationLock -Mutex $operationLock
       $operationLock = $null
+      $cleanupOwnStartup = $false
       $foregroundLockReleased = $true
       $foregroundStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
-      & $node.Path $Injector --watch --port $Port --browser-id $cdpIdentity.BrowserId `
-        --theme-dir $themePaths.Active --pause-file $themePaths.PauseFile
-      $foregroundExitCode = $LASTEXITCODE
+      $foregroundDaemon.WaitForExit()
+      $foregroundExitCode = $foregroundDaemon.ExitCode
       if ($foregroundExitCode -ne 0) {
         throw "The foreground injector exited during startup (exit code $foregroundExitCode)."
       }
@@ -489,6 +548,10 @@ try {
       exit 0
     } catch {
       $foregroundError = $_
+      if ($null -ne $foregroundDaemon -and -not $foregroundDaemon.HasExited) {
+        Stop-Process -InputObject $foregroundDaemon -Force -ErrorAction SilentlyContinue
+        [void]$foregroundDaemon.WaitForExit(15000)
+      }
       $foregroundImmediateFailure = $null -eq $foregroundStopwatch -or
         $foregroundStopwatch.Elapsed.TotalSeconds -lt 10
       if (-not $foregroundImmediateFailure) {
@@ -512,13 +575,26 @@ try {
             $foregroundCurrentPause = [bool](Test-DreamSkinPaused -StateRoot $StateRoot)
             $foregroundCurrentFingerprint = Get-DreamSkinThemeRuntimeContentFingerprint `
               -ThemeDirectory $themePaths.Active
-            $foregroundSuperseded = $null -ne (Read-DreamSkinState -Path $StatePath) -or
+            $foregroundCurrentPublication = if (Test-Path -LiteralPath $foregroundPublicationPath -PathType Leaf) {
+              Read-DreamSkinUtf8File -Path $foregroundPublicationPath
+            } else { $null }
+            $foregroundCurrentState = Read-DreamSkinState -Path $StatePath
+            $foregroundStateReplaced = $null -ne $foregroundCurrentState -and (
+              $null -eq $foregroundState -or
+              "$($foregroundCurrentState.injectorPid)" -cne "$($foregroundState.injectorPid)" -or
+              "$($foregroundCurrentState.injectorStartedAt)" -cne "$($foregroundState.injectorStartedAt)" -or
+              "$($foregroundCurrentState.browserId)" -cne "$($foregroundState.browserId)")
+            $foregroundSuperseded = $foregroundStateReplaced -or
               $foregroundCurrentPause -ne $foregroundBaselinePause -or
+              $foregroundCurrentPublication -cne $foregroundBaselinePublication -or
               "$foregroundCurrentFingerprint" -cne "$foregroundBaselineFingerprint"
           } catch {
             $foregroundSuperseded = $true
           }
         }
+        # A newer selection/session owns the publication after this watcher
+        # released the lock. Its failure cannot pause or remove that selection.
+        $cleanupOwnStartup = -not $foregroundSuperseded
       }
       if ($launchedWithCdp -and $null -ne $operationLock) {
         $foregroundClosed = $false
@@ -619,29 +695,7 @@ try {
 
     $injectorStartedAt = Get-DreamSkinProcessStartedAt -ProcessId $daemon.Id
     if (-not $injectorStartedAt) { throw 'The injector process identity could not be recorded safely.' }
-    $state = [pscustomobject]@{
-      schemaVersion = 3
-      platform = 'windows'
-      port = $Port
-      injectorPid = $daemon.Id
-      injectorStartedAt = $injectorStartedAt
-      injectorPath = $Injector
-      nodePath = $node.Path
-      nodeVersion = $node.Version
-      runtimeFingerprint = if (Get-Command Get-DreamSkinRuntimeFingerprint -CommandType Function -ErrorAction SilentlyContinue) {
-        Get-DreamSkinRuntimeFingerprint -SkillRoot (Split-Path -Parent $PSScriptRoot)
-      } else { '' }
-      codexExe = $codex.Executable
-      codexPackageRoot = $codex.PackageRoot
-      codexPackageFullName = $codex.PackageFullName
-      codexPackageFamilyName = $codex.PackageFamilyName
-      codexVersion = $codex.Version
-      browserId = $cdpIdentity.BrowserId
-      profilePath = $ProfilePath
-      themeDir = $themePaths.Active
-      pauseFile = $themePaths.PauseFile
-      createdAt = (Get-Date).ToUniversalTime().ToString('o')
-    }
+    $state = New-DreamSkinWatcherState -Process $daemon -StartedAt $injectorStartedAt
     Write-DreamSkinState -Path $StatePath -State $state
 
     $startFailureCategory = 'renderer-verification-failed'
@@ -813,12 +867,8 @@ try {
         Write-Warning 'Rendered-session rollback could not confirm the exact Codex session was closed.'
       }
     } elseif ($skinLooksRendered) {
-      # The skin is on screen and only an inconclusive probe failed. Force-
-      # restarting Codex here would take a working window away from the user
-      # and leave them with the stock appearance, which is worse than the
-      # unverified state we are in. The injector is already stopped; its stale
-      # state retains the browser identity without claiming a healthy watcher. Codex
-      # keeps running with its debug port until the user closes it (#267).
+      # Retain appearance transaction ownership until native cleanup below;
+      # an unverified theme must not remain visible as a fallback.
       if ($null -ne $appearanceTransaction) {
         try {
           Complete-DreamSkinAppearanceTransaction `
@@ -829,7 +879,7 @@ try {
           Write-Warning 'Rendered appearance ownership could not be committed; the pending recovery record was retained.'
         }
       }
-      Write-Warning 'Dream Skin could not verify this session, but the theme is rendered. Codex was left running; close and reopen it to return to the stock appearance.'
+      Write-Warning 'Dream Skin could not verify this session; the skin will be removed.'
     }
     if ($pauseWasSet -and $pauseCleared) {
       try {
@@ -873,6 +923,13 @@ try {
   }
 } catch {
   $startError = $_
+  if (-not $CheckOnly -and $cleanupOwnStartup -and $null -ne $operationLock) {
+    try {
+      Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot | Out-Null
+      $removal = Invoke-DreamSkinLiveRemove -StateRoot $StateRoot
+      if ($removal.Attempted -and -not $removal.Removed) { Write-Warning 'The native Codex panel could not be confirmed after startup failed.' }
+    } catch { Write-Warning 'The native Codex panel cleanup failed after startup failed.' }
+  }
   if ($ResultToken) {
     try {
       $reportedCategory = Get-DreamSkinStartFailureCategory `

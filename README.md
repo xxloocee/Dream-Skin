@@ -42,14 +42,14 @@ Dream Skin 拥有现代化的可视化控制台，内置多套界面风格，支
 
 ## 下载与安装
 
-**最新发布版本：`v3.4.3`** · [前往 GitHub Releases 下载](https://github.com/xxloocee/Dream-Skin/releases)
+**最新发布版本：`v3.4.4`** · [前往 GitHub Releases 下载](https://github.com/xxloocee/Dream-Skin/releases)
 
 | 平台 | 版本类型 | 系统要求 | 安装包文件 |
 | --- | --- | --- | --- |
-| **Windows** | 安装版 (Setup) | Windows 10/11 x64 | `DreamSkin-v3.4.3-windows-x64-setup.exe` |
-| **Windows** | 便携版 (Portable) | Windows 10/11 x64 | `DreamSkin-v3.4.3-windows-x64-portable.zip` |
-| **macOS** | Intel 芯片 | macOS 13+ | `DreamSkin-v3.4.3-macos-x64.dmg` |
-| **macOS** | Apple Silicon | macOS 13+ | `DreamSkin-v3.4.3-macos-arm64.dmg` |
+| **Windows** | 安装版 (Setup) | Windows 10/11 x64 | `DreamSkin-v3.4.4-windows-x64-setup.exe` |
+| **Windows** | 便携版 (Portable) | Windows 10/11 x64 | `DreamSkin-v3.4.4-windows-x64-portable.zip` |
+| **macOS** | Intel 芯片 | macOS 13+ | `DreamSkin-v3.4.4-macos-x64.dmg` |
+| **macOS** | Apple Silicon | macOS 13+ | `DreamSkin-v3.4.4-macos-arm64.dmg` |
 
 - **先安装目标客户端**：运行前请确保已安装所选的 Codex、Claude Desktop、DSH 或 AntiGravity。
 - **开箱即用**：安装包已内置运行环境，无需额外部署 Node.js。
@@ -64,6 +64,7 @@ Dream Skin 拥有现代化的可视化控制台，内置多套界面风格，支
 ## 主要功能
 
 - 🎨 **丰富的主题与动态背景**：支持 PNG、JPEG、WebP、GIF 动图以及 MP4 动态视频，支持导入/导出 `.cdskin` 主题包。
+- 🗂️ **批量管理主题**：支持批量删除；内置主题删除后保持隐藏，升级不会自动恢复，也可手动恢复内置主题。
 - 🌐 **DreamSkin 社区主题库**：软件内置社区主题市场，直接浏览、搜索并一键下载海量精选主题。
 - 🎛️ **精细的外观调节**：自由调节背景位置、缩放方式、全窗口/独立面板透明度、暗黑/明亮适配及强调色。
 - 🎬 **自定义启动动画**：支持为客户端配置启动视频动画，带来沉浸式启动体验。

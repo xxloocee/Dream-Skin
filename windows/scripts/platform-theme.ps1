@@ -1,13 +1,15 @@
 ﻿# Private Windows status/publication primitives used by the shared manager.
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('Status','ApplyTheme')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('Status','ApplyTheme','CaptureFailureOwner','ClearFailedTheme')][string]$Action,
   [Parameter(Mandatory = $true)][string]$SkillRoot,
   [string]$StateRoot = (Join-Path $env:LOCALAPPDATA 'CodexDreamSkin'),
   [string]$ThemeDirectory,
   [switch]$DeferLiveApply,
   [switch]$OpacityOnly,
-  [string]$RefreshRequestPath
+  [string]$RefreshRequestPath,
+  [int]$WatcherPid,
+  [string]$FailureOwner
 )
 $ErrorActionPreference = 'Stop'
 if ($OpacityOnly -and ($Action -ne 'ApplyTheme' -or $DeferLiveApply)) {
@@ -21,6 +23,59 @@ if ($OpacityOnly -and ($env:CODEX_MANAGER_RUNTIME_INTERNAL -ne '1' -or
 . (Join-Path $PSScriptRoot 'theme-windows.ps1')
 . (Join-Path $PSScriptRoot 'runtime-version.ps1')
 $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
+
+function Get-ManagerFailureOwner {
+  $state = Read-DreamSkinState -Path $paths.State
+  if (-not $state -or [int]$state.injectorPid -ne $WatcherPid) { return $null }
+  # These are replacement markers, not media validation. Invalid theme JSON
+  # must still be identifiable when preparation fails.
+  $files = @(if (Test-Path -LiteralPath $paths.Active -PathType Container) {
+    Get-ChildItem -LiteralPath $paths.Active -File -Recurse | Sort-Object FullName | ForEach-Object {
+      [ordered]@{ path = $_.FullName; length = $_.Length; modified = "$($_.LastWriteTimeUtc.Ticks)"; created = "$($_.CreationTimeUtc.Ticks)" }
+    }
+  })
+  $publicationPath = Join-Path $StateRoot 'manager-operations\current.json'
+  $publication = if (Test-Path -LiteralPath $publicationPath -PathType Leaf) { Read-DreamSkinUtf8File -Path $publicationPath } else { $null }
+  return [ordered]@{ publication = $publication; files = $files; injectorPid = $state.injectorPid;
+    injectorStartedAt = $state.injectorStartedAt; injectorPath = $state.injectorPath; nodePath = $state.nodePath;
+    browserId = $state.browserId; port = $state.port }
+}
+
+if ($Action -in @('CaptureFailureOwner','ClearFailedTheme')) {
+  [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+  if ($Action -eq 'CaptureFailureOwner') {
+    # Capture is only a candidate snapshot, never removal consent. Startup
+    # holds the operation lock while verifying the watcher's first injection.
+    # A racing/incomplete read is retried; ClearFailedTheme compares the whole
+    # snapshot again under that lock before it can change any user state.
+    $owner = try { Get-ManagerFailureOwner } catch { $null }
+    [ordered]@{ owner = $owner } | ConvertTo-Json -Depth 8 -Compress
+    return
+  }
+  $failureLock = $null
+  try {
+    # A live manager apply owns recovery until it releases this same mutex.
+    try { $failureLock = Enter-DreamSkinOperationLock } catch {
+      [ordered]@{ owner = $null; accepted = $false } | ConvertTo-Json -Compress
+      return
+    }
+    $owner = Get-ManagerFailureOwner
+    $expected = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($FailureOwner)) | ConvertFrom-Json
+    $currentJson = $owner | ConvertTo-Json -Depth 8 -Compress
+    $expectedJson = $expected | ConvertTo-Json -Depth 8 -Compress
+    if (-not $owner -or $currentJson -cne $expectedJson) {
+      [ordered]@{ accepted = $false } | ConvertTo-Json -Compress
+      return
+    }
+    $null = Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot
+    $removal = Invoke-DreamSkinLiveRemove -StateRoot $StateRoot
+    if (-not $removal.Removed) { throw 'The failed watcher skin could not be removed.' }
+    [ordered]@{ accepted = $true } | ConvertTo-Json -Compress
+    return
+  } finally {
+    if ($null -ne $failureLock) { Exit-DreamSkinOperationLock -Mutex $failureLock }
+  }
+}
 
 function Get-ManagerInjectorStatus {
   param([AllowNull()][object]$State)

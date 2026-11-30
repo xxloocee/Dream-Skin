@@ -6,7 +6,7 @@ import type { HelloResult, ThemeSummary } from "../../../contracts/manager.mjs";
 import type { ManagerClient } from "./client";
 import { MediaPreview } from "./MediaPreview";
 import { Select } from "./Select";
-import { SearchIcon, XIcon } from "./Icons";
+import { CheckIcon, SearchIcon, XIcon } from "./Icons";
 
 const categories: Record<string, string> = {
   dynamic: "动态",
@@ -34,6 +34,9 @@ export function ThemeLibrary({
   loading,
   onChoose,
   commands,
+  batchSelected,
+  onToggleBatch,
+  subheader,
 }: {
   client: ManagerClient | null;
   platform?: HelloResult["platform"] | undefined;
@@ -46,9 +49,13 @@ export function ThemeLibrary({
   loading: boolean;
   onChoose(theme: ThemeSummary): void;
   commands: ReactNode;
+  batchSelected?: ReadonlySet<string> | undefined;
+  onToggleBatch?: ((theme: ThemeSummary) => void) | undefined;
+  subheader?: ((visible: ThemeSummary[]) => ReactNode) | undefined;
 }) {
   const tr = useText();
   const language = useContext(LanguageContext);
+  const batchMode = batchSelected !== undefined;
   const [query, setQuery] = useState(""), [category, setCategory] = useState("all");
   const [source, setSource] = useState("all"), [kind, setKind] = useState("all"), [sort, setSort] = useState("catalog");
   const filtered = !!query || category !== "all" || source !== "all" || kind !== "all" || sort !== "catalog";
@@ -178,22 +185,30 @@ export function ThemeLibrary({
         </div>
       </div>
 
+      {subheader?.(visible)}
+
       <div className="theme-scroll modern-theme-scroll" tabIndex={0} aria-label={tr("主题库")}>
         <div className="theme-grid">
           {visible.map(theme => {
             const id = identity(theme);
             const isSelected = selected === id;
+            const isBatchChecked = !!batchSelected?.has(id);
             const isInUse = activeThemeId === id;
             return (
               <button
                 type="button"
                 disabled={busy}
-                aria-pressed={isSelected}
-                className={`theme-card ${isSelected ? "active" : ""} ${isInUse ? "is-in-use" : ""}`}
+                aria-pressed={batchMode ? isBatchChecked : isSelected}
+                className={`theme-card ${!batchMode && isSelected ? "active" : ""} ${batchMode && isBatchChecked ? "batch-selected" : ""} ${isInUse ? "is-in-use" : ""}`}
                 key={id}
-                onClick={() => onChoose(theme)}
+                onClick={() => { if (batchMode) onToggleBatch?.(theme); else onChoose(theme); }}
               >
                 <div className="theme-thumbnail-wrapper">
+                  {batchMode && (
+                    <span className={`theme-batch-check ${isBatchChecked ? "checked" : ""}`} aria-hidden="true">
+                      {isBatchChecked && <CheckIcon />}
+                    </span>
+                  )}
                   {client ? (
                     <MediaPreview
                       key={theme.revision}

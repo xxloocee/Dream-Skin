@@ -65,10 +65,18 @@ function Ensure-DreamSkinManagedDirectory {
   New-Item -ItemType Directory -Force -Path $Path | Out-Null
 }
 function Initialize-DreamSkinThemeStore {
-  param([string]$SkillRoot, [string]$StateRoot)
-  return Get-DreamSkinThemePaths -StateRoot $StateRoot
+  param([string]$SkillRoot, [string]$StateRoot, [switch]$PrepareOnly)
+  $paths = Get-DreamSkinThemePaths -StateRoot $StateRoot
+  New-Item -ItemType Directory -Path $paths.Active -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $paths.Active 'theme.json'), '{}')
+  return $paths
 }
 function Test-DreamSkinPaused { param([string]$StateRoot); return $false }
+function Set-DreamSkinPaused { param([bool]$Paused, [string]$StateRoot); $script:paused = $Paused }
+function Invoke-DreamSkinLiveRemove { param([string]$StateRoot)
+  $script:nativeCleanupCalls += 1
+  return [pscustomobject]@{ Attempted = $true; Removed = $true }
+}
 function Test-DreamSkinPendingAppearanceTransaction {
   param([string]$BackupPath)
   return $script:pendingAppearance
@@ -130,6 +138,7 @@ $childStateRoot = Join-Path $fixtureStateRoot 'CodexDreamSkin'
 $failure = $null
 try {
   $startBlock = [scriptblock]::Create($source)
+  $script:nativeCleanupCalls = 0
   try { & $startBlock -Port 9335 } catch { $failure = $_ }
   # Chromium 136+ only honors --remote-debugging-port next to a non-default
   # data directory, so the managed profile must be passed exactly once and
@@ -138,7 +147,8 @@ try {
   $profileArguments = @($script:debugArguments | Where-Object { $_ -like '--user-data-dir=*' })
   if ($null -eq $failure -or $failure.Exception.Message -cne 'forced CDP launch failure' -or
     $script:installCalls -ne 1 -or ($script:events -join ',') -cne 'stop,restore,start' -or
-    -not $script:lockExited -or $profileArguments.Count -ne 1 -or
+    -not $script:lockExited -or -not $script:paused -or $script:nativeCleanupCalls -ne 1 -or
+    $profileArguments.Count -ne 1 -or
     $profileArguments[0] -cne "--user-data-dir=$expectedProfile" -or
     -not (Test-Path -LiteralPath $expectedProfile -PathType Container)) {
     throw 'A failed CDP launch did not close Codex, restore appearance, then reopen normally.'
@@ -148,6 +158,8 @@ try {
     $script:events = @()
     $script:lockExited = $false
     $script:installCalls = 0
+    $script:nativeCleanupCalls = 0
+    $script:paused = $false
     $script:forcedCategory = $category
     $token = [guid]::NewGuid().ToString('N')
     $categorizedFailure = $null
@@ -161,7 +173,7 @@ try {
       "$($childResult.category)" -cne $category -or
       "$($childResult.appearanceRecovery)" -cne 'restored' -or
       $script:installCalls -ne 1 -or ($script:events -join ',') -cne 'stop,restore,start' -or
-      -not $script:lockExited) {
+      -not $script:lockExited -or -not $script:paused -or $script:nativeCleanupCalls -ne 1) {
       throw "The outer child-result contract lost categorized failure '$category'."
     }
   }
@@ -172,6 +184,8 @@ try {
   $script:forcedCategory = $null
   $script:pendingAppearance = $true
   $script:pendingResolveCalls = 0
+  $script:nativeCleanupCalls = 0
+  $script:paused = $false
   $pendingToken = [guid]::NewGuid().ToString('N')
   $pendingFailure = $null
   try { & $startBlock -Port 9335 -ResultToken $pendingToken } catch { $pendingFailure = $_ }
@@ -188,7 +202,7 @@ try {
     "$($pendingResult.outcome)" -cne 'failure' -or
     "$($pendingResult.category)" -cne 'state-reconciliation-failed' -or
     "$($pendingResult.appearanceRecovery)" -cne 'blocked' -or
-    -not $script:lockExited) {
+    -not $script:lockExited -or -not $script:paused -or $script:nativeCleanupCalls -ne 1) {
     throw 'An unresolved durable appearance transaction did not block debug launch.'
   }
 } finally {

@@ -1,5 +1,6 @@
 // Fixed lock-owning platform wrapper calls this helper; never exposed as a
-// public path/shell command. The platform lock also protects paused active edits.
+// public path/shell command. Marker writes use their own lock; other library
+// transactions keep the operation lock that also protects paused active edits.
 import path from "node:path";
 import { lstat, mkdir, rename } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -23,6 +24,7 @@ import { deleteTheme, prepareDeletion } from "./theme-delete.mjs";
 import { prepareRecovery, recoverLibrary, recoveryPage } from "./library-recovery.mjs";
 import { recycleTransaction } from "../platforms/library-trash.mjs";
 import type { LibraryOutcome } from "./ports/library.mjs";
+import { deletePresets, restorePresets } from "./preset-deletions.mjs";
 
 let libraryChanged: boolean | null = false;
 let resultTheme: ThemeRef | null = null;
@@ -45,8 +47,28 @@ try {
   }
   const request = jsonObject(await fileBytes(requestFile, requestRoot, 16384));
   if (request.schemaVersion !== 1) throw new ContractError("INVALID_REQUEST", "Invalid library request schema.");
+  if (request.action !== undefined && (typeof request.action !== "string" || !["deletePresets", "restorePresets", "recoveries", "receipt", "propose"].includes(request.action))) {
+    throw new ContractError("INVALID_REQUEST", "Invalid library request action.");
+  }
+  const scopedCommand = record(request.command) ? request.command : null;
+  const presetMarkers = request.action === "deletePresets" || request.action === "restorePresets" ||
+    (request.action === undefined || request.action === "propose") && scopedCommand?.method === "themes.delete" &&
+    record(scopedCommand.params) && record(scopedCommand.params.theme) && scopedCommand.params.theme.source === "preset";
+  if (process.env.CODEX_MANAGER_LIBRARY_LOCK_SCOPE !== (presetMarkers ? "PresetMarkers" : "Operation")) {
+    throw new ContractError("INVALID_REQUEST", "The library request does not match its held lock scope.");
+  }
   const workerAdapter = readAdapter(applicationRoot); journals = new LibraryTransactions(state, applicationRoot, workerAdapter.name);
-  if (request.action === "recoveries") {
+  if (request.action === "deletePresets") {
+    const command = parseRequest({ protocol: PROTOCOL, kind: "request", requestId: "delete-presets", method: "themes.deletePresets", params: { ids: request.ids } });
+    if (command.method !== "themes.deletePresets") throw new ContractError("INVALID_REQUEST", "Invalid preset deletion request.");
+    libraryChanged = null;
+    const deleted = await deletePresets(state, command.params.ids); libraryChanged = deleted > 0;
+    process.stdout.write(JSON.stringify({ deleted }) + "\n");
+  } else if (request.action === "restorePresets") {
+    libraryChanged = null;
+    const restored = await restorePresets(state); libraryChanged = restored > 0;
+    process.stdout.write(JSON.stringify({ restored }) + "\n");
+  } else if (request.action === "recoveries") {
     process.stdout.write(JSON.stringify(await recoveryPage(journals)) + "\n");
   } else if (request.action === "receipt") {
     if (typeof request.transactionId !== "string") throw new ContractError("INVALID_REQUEST", "Invalid receipt request.");

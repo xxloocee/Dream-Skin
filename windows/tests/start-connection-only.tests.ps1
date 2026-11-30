@@ -55,11 +55,16 @@ function Ensure-DreamSkinManagedDirectory { param([string]$Path, [string]$Root)
   Assert-FixturePath $Path
   New-Item -ItemType Directory -Path $Path -Force | Out-Null
 }
-function Initialize-DreamSkinThemeStore { param([string]$SkillRoot, [string]$StateRoot)
+function Initialize-DreamSkinThemeStore { param([string]$SkillRoot, [string]$StateRoot, [switch]$PrepareOnly)
   return Get-DreamSkinThemePaths $StateRoot
 }
 function Test-DreamSkinPaused { param([string]$StateRoot); return $script:paused }
 function Set-DreamSkinPaused { param([bool]$Paused, [string]$StateRoot); $script:paused = $Paused }
+function Invoke-DreamSkinLiveRemove { param([string]$StateRoot)
+  Assert-FixturePath $StateRoot
+  $script:nativeCleanupCalls += 1
+  return [pscustomobject]@{ Attempted = $true; Removed = $true }
+}
 function Test-DreamSkinPendingAppearanceTransaction { param([string]$BackupPath); Assert-FixturePath $BackupPath; return $false }
 function Get-DreamSkinCodexStatePathCandidate { param([object]$State); return $null }
 function Get-DreamSkinCodexInstallFromState { param([object]$State); return $null }
@@ -78,6 +83,9 @@ function Test-DreamSkinPortAvailable { param([int]$Port); return $true }
 function Initialize-DreamSkinPackageLauncher {
   $script:events += 'prepare-launcher'
   if ($script:failLauncher) { throw 'fixture launcher unavailable' }
+}
+function mock-platform.ps1 { param([string]$Action, [string]$ApplicationRoot)
+  return '{"fingerprint":"newer-manager-session","startRequired":false}'
 }
 function Start-DreamSkinCodexForDebugging { param([object]$Codex, [string[]]$Arguments, [int]$Port, [int[]]$PreserveProcessIds)
   $script:events += 'connect'
@@ -123,6 +131,7 @@ function Reset-Fixture {
   $script:events = @(); $script:messages = @(); $script:lockExited = $false
   $script:cdpReady = $false; $script:failConnect = $false; $script:paused = $true
   $script:failLauncher = $false
+  $script:nativeCleanupCalls = 0
 }
 function Assert-NoActiveAnnouncement {
   if (@($script:messages | Where-Object { $_ -like 'Dream Skin is active*' }).Count) {
@@ -134,34 +143,93 @@ try {
   $env:LOCALAPPDATA = $fixtureRoot
   $statePath = Join-Path $fixtureRoot 'CodexDreamSkin\state.json'
   Reset-Fixture
+  # An ordinary empty-store start keeps the native panel without launching CDP.
+  & $startBlock
+  if ($script:events.Count -ne 0 -or -not $script:paused -or
+    $script:nativeCleanupCalls -ne 1 -or (Test-Path -LiteralPath $statePath)) {
+    throw 'An ordinary empty-store start did not preserve the native panel.'
+  }
+  Reset-Fixture
   & $startBlock -ConnectOnly
   $connection = Read-DreamSkinState -Path $statePath
   $status = Get-ManagerInjectorStatus -State $connection
   if (($script:events -join ',') -cne 'connect' -or -not $script:paused -or
     -not $script:lockExited -or $connection.schemaVersion -ne 3 -or
-    -not $connection.connectionOnly -or $connection.injectorPid -or $status.Running -or $status.Kind -cne 'stopped') {
+    -not $connection.connectionOnly -or $connection.injectorPid -or $status.Running -or $status.Kind -cne 'stopped' -or
+    $script:nativeCleanupCalls -ne 0 -or
+    (Test-Path -LiteralPath (Join-Path $fixtureRoot 'CodexDreamSkin\active\theme.json'))) {
     throw 'ConnectOnly loaded the old skin, changed appearance/pause, or claimed an injector.'
   }
   Assert-NoActiveAnnouncement
+
+  # Subsequent cases exercise final startup after the user selects a theme.
+  $activeThemeRoot = Join-Path $fixtureRoot 'CodexDreamSkin\active'
+  New-Item -ItemType Directory -Path $activeThemeRoot -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $activeThemeRoot 'theme.json'), '{}')
 
   # Both the check and real startup must reject an unapproved restart, with
   # byte-identical state and no appearance/process operations.
   $connectionBytes = [System.IO.File]::ReadAllBytes($statePath)
   foreach ($check in @($true, $false)) {
-    $script:events = @(); $failure = $null
+    $script:events = @(); $script:nativeCleanupCalls = 0; $failure = $null
     try { & $startBlock -CheckOnly:$check } catch { $failure = $_ }
     if ($null -eq $failure -or $failure.Exception.Message -notlike 'DREAM_SKIN_RESTART_REQUIRED:*' -or
-      $script:events.Count -ne 0 -or -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
+      $script:events.Count -ne 0 -or $script:nativeCleanupCalls -ne 0 -or
+      -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
       throw "Final startup mutated state or bypassed restart consent (check=$check; error=$failure; events=$($script:events -join ','))."
     }
   }
+
+  foreach ($reconnect in @($true, $false)) {
+    $script:events = @(); $script:nativeCleanupCalls = 0; $failure = $null
+    try { & $startBlock -ReconnectOnly:$reconnect -RequireUnpaused } catch { $failure = $_ }
+    if ($null -eq $failure -or $failure.Exception.Message -notlike 'A newer pause request*' -or
+      $script:events.Count -ne 0 -or $script:nativeCleanupCalls -ne 0 -or
+      -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
+      throw 'A superseded apply/reconnect changed the newer paused selection.'
+    }
+  }
+
+  # Invalid manager reconnect plans are preflight rejections, even when the
+  # current selection is running and unpaused.
+  $script:paused = $false; $script:nativeCleanupCalls = 0; $failure = $null
+  try { & $startBlock -ManagerReconnectOnly } catch { $failure = $_ }
+  if ($null -eq $failure -or $failure.Exception.Message -notlike 'DREAM_SKIN_RESTART_REQUIRED:*' -or
+    $script:paused -or $script:nativeCleanupCalls -ne 0 -or
+    -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
+    throw 'An invalid manager reconnect plan paused or removed the current selection.'
+  }
+  $script:paused = $true
+
+  $originalManagerInternal = $env:CODEX_MANAGER_RUNTIME_INTERNAL
+  try {
+    $env:CODEX_MANAGER_RUNTIME_INTERNAL = '1'
+    foreach ($managerReconnect in @($true, $false)) {
+      $script:paused = $false; $script:nativeCleanupCalls = 0; $script:events = @(); $failure = $null
+      try {
+        & $startBlock -ManagerApplicationRoot 'fixture-manager-root' -ManagerPrecondition ('a' * 64) `
+          -ManagerReconnectOnly:$managerReconnect -RequireFreshSession:(!$managerReconnect) `
+          -RestartExisting:(!$managerReconnect)
+      } catch { $failure = $_ }
+      $expectedEvents = if ($managerReconnect) { '' } else { 'prepare-launcher' }
+      if ($null -eq $failure -or $failure.Exception.Message -notlike 'DREAM_SKIN_RESTART_REQUIRED:*' -or
+        $script:paused -or $script:nativeCleanupCalls -ne 0 -or
+        ($script:events -join ',') -cne $expectedEvents -or
+        -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
+        throw 'A stale manager precondition changed the newer session or selection.'
+      }
+    }
+  } finally {
+    $env:CODEX_MANAGER_RUNTIME_INTERNAL = $originalManagerInternal
+  }
+  $script:paused = $true
 
   # Launcher preparation must fail before closing an existing Codex session.
   $script:events = @(); $script:failLauncher = $true; $failure = $null
   try { & $startBlock -RestartExisting } catch { $failure = $_ }
   if ($null -eq $failure -or $failure.Exception.Message -cne 'fixture launcher unavailable' -or
     ($script:events -join ',') -cne 'prepare-launcher' -or -not $script:cdpReady -or
-    -not $script:lockExited -or -not $script:paused -or
+    -not $script:lockExited -or -not $script:paused -or $script:nativeCleanupCalls -ne 0 -or
     -not (Test-DreamSkinBytesEqual $connectionBytes ([System.IO.File]::ReadAllBytes($statePath)))) {
     throw 'Launcher preparation failure closed Codex or mutated the connection state.'
   }
@@ -192,12 +260,14 @@ try {
   # appearance or launches an injector. All launch/rollback methods are mocks.
   Assert-FixturePath $statePath
   Remove-Item -LiteralPath $statePath -Force
+  Remove-Item -LiteralPath (Join-Path $activeThemeRoot 'theme.json') -Force
   Reset-Fixture
   $script:failConnect = $true
   $failure = $null
   try { & $startBlock -ConnectOnly } catch { $failure = $_ }
   if ($null -eq $failure -or $failure.Exception.Message -cne 'fixture connection failed' -or
     (Test-Path -LiteralPath $statePath) -or -not $script:lockExited -or
+    $script:nativeCleanupCalls -ne 1 -or
     ($script:events -join ',') -cne 'connect,stop,ordinary-start') {
     throw 'Failed connection claimed success or failed its isolated rollback.'
   }

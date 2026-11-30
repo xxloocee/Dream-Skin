@@ -22,7 +22,7 @@ export class PlatformRuntime implements RuntimePort {
     // Observed status is never an authorization to mutate the application.
     const windows = process.platform === "win32";
     const runtime = await captureRuntime(this.root, this.state, windows ? "windows" : "macos", await runtimePlatformCall(this.root, "Probe"),
-      command.method === "skin.pause" ? "pause" : windows ? "observe" : "control");
+      ["skin.pause", "skin.reset"].includes(command.method) ? "pause" : windows ? "observe" : "control");
     return runtimePreflight(command, runtime);
   }
   private receiptFile(id: string) {
@@ -39,15 +39,15 @@ export class PlatformRuntime implements RuntimePort {
   async execute(command: RuntimeCommand, preflight: RuntimePreflight, confirmed: boolean): Promise<RuntimeOutcome> {
     const runtime = preflight.runtime, directory = path.join(this.state, "manager-operations", "requests"); await privateDirectory(directory);
     const file = path.join(directory, randomUUID() + ".json");
-    await durableJson(file, directory, { schemaVersion: 1, runtimeCommand: command, source: command.method === "skin.reset" ? "default" : "active", theme: preflight.targetTheme,
+    await durableJson(file, directory, { schemaVersion: 1, runtimeCommand: command, source: "active", theme: preflight.targetTheme,
       expectedRevision: preflight.targetRevision, preflightFingerprint: runtime.fingerprint, appearanceRevision: runtime.appearanceRevision, expectedEngineRevision: runtime.engineRevision, previousWatcherIdentity: runtime.watcherIdentity, confirmed }, true);
-    let result = this.outcome(await runtimePlatformCall(this.root, command.method === "skin.pause" ? "Pause" : command.method === "skin.restore" ? "Restore" : "Apply", file).catch(async error => {
+    let result = this.outcome(await runtimePlatformCall(this.root, ["skin.pause", "skin.reset"].includes(command.method) ? "Pause" : command.method === "skin.restore" ? "Restore" : "Apply", file).catch(async error => {
       const saved = await this.receipt(command.params.operationId, command.method, command.params.expectedRuntimeRevision);
       if (saved) return saved as unknown as Record<string, unknown>;
       throw error;
     }));
     const saved = await this.receipt(command.params.operationId, command.method, command.params.expectedRuntimeRevision);
-    if (saved?.effects.themeCommitted === true && saved.effects.rendererApplied === true &&
+    if (result.effects.rendererApplied !== false && saved?.effects.themeCommitted === true && saved.effects.rendererApplied === true &&
         (result.effects.themeCommitted !== true || result.effects.rendererApplied !== true)) result = saved;
     if (command.method === "runtime.upgrade" && result.effects.runtimeUpgraded === undefined) result.effects.runtimeUpgraded = null;
     await privateDirectory(path.dirname(this.receiptFile(command.params.operationId)));

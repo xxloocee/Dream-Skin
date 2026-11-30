@@ -182,10 +182,12 @@ function Read-DreamSkinStartResult {
 function Enter-DreamSkinOperationLock {
   param(
     [ValidateRange(0, 300000)]
-    [int]$TimeoutMilliseconds = 0
+    [int]$TimeoutMilliseconds = 0,
+    [ValidateSet('Operation', 'PresetMarkers')]
+    [string]$Scope = 'Operation'
   )
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  $mutex = [System.Threading.Mutex]::new($false, "Local\CodexDreamSkin.$sid.Operation")
+  $mutex = [System.Threading.Mutex]::new($false, "Local\CodexDreamSkin.$sid.$Scope")
   $acquired = $false
   try {
     $acquired = $mutex.WaitOne($TimeoutMilliseconds)

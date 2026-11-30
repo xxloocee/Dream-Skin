@@ -3707,3 +3707,183 @@ span.tag-pill {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ==========================================================================
+   Batch Selection & Deletion
+   ========================================================================== */
+
+.gallery-action-btn.active,
+.gallery-action-btn.active:hover:enabled {
+  background: var(--brand-light);
+  color: var(--brand-primary);
+  border-color: var(--brand-border);
+  font-weight: 600;
+}
+
+.gallery-batch-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gallery-batch-bar.is-running {
+  background: var(--brand-light);
+  border-bottom-color: var(--brand-border);
+}
+
+.gallery-batch-left,
+.gallery-batch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gallery-batch-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-right: 2px;
+}
+
+.gallery-batch-status {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-batch-result {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 16px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.gallery-batch-result--success {
+  background: var(--success-bg);
+  color: var(--text-primary);
+}
+
+.gallery-batch-result--warning {
+  background: var(--brand-light);
+  color: var(--text-primary);
+}
+
+.gallery-batch-result--danger {
+  background: var(--danger-bg);
+  color: var(--danger-primary);
+}
+
+.gallery-batch-result-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.gallery-batch-result-headline {
+  margin: 0;
+  color: inherit;
+  font-weight: 600;
+}
+
+.gallery-batch-result-list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  max-height: 92px;
+  overflow-y: auto;
+  color: inherit;
+}
+
+.gallery-batch-result-list li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.batch-result-dismiss {
+  position: static;
+  flex: none;
+}
+
+.theme-card.batch-selected {
+  background: var(--bg-card-hover);
+  border-color: var(--brand-primary);
+  box-shadow: var(--card-active-ring);
+}
+
+.theme-batch-check {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  background: rgba(10, 12, 16, 0.48);
+  backdrop-filter: blur(6px);
+  color: var(--brand-text);
+  display: grid;
+  place-items: center;
+  z-index: 3;
+}
+
+.theme-batch-check.checked {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+}
+
+.theme-batch-check svg {
+  width: 12px;
+  height: 12px;
+}
+
+.batch-confirm-list {
+  list-style: none;
+  margin: 10px 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.batch-confirm-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.batch-confirm-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.batch-confirm-badge {
+  flex: none;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}

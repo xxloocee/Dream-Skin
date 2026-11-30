@@ -215,7 +215,7 @@ const evaluateStart = source.indexOf("await session.evaluate(earlyPayloadFor", r
 const probeStart = source.indexOf("const probe = await waitForCodexProbe", registrationStart);
 assert.ok(registrationStart >= 0 && evaluateStart > registrationStart && probeStart > evaluateStart,
   "New targets must register and run the early payload before full shell probing.");
-assert.match(source, /if \(earlyInjectionFallback \|\| loadedPayload\.mediaFilePath\)/,
+assert.match(source, /if \(earlyInjectionFallback \|\| setupPayload\?\.mediaFilePath\)/,
   "Load-event reinjection must cover early fallback and MP4 file rebinding.");
 assert.match(source, /if \(!fallbackTargets\.get\(id\) && !loadedPayload\?\.mediaFilePath\) return;/,
   "Load listeners must stay inert after successful early registration for non-video themes.");

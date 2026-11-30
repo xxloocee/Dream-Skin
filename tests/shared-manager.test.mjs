@@ -6,10 +6,11 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import test from "node:test";
 import { build } from "esbuild";
-import { PROTOCOL, MAX_MESSAGE_BYTES, CONFIRMATION_KINDS, confirmationCopy, parseApplyRefresh, parseRequest, parseThemePatch } from "../build/shared/contracts/manager.mjs";
+import { ContractError, PROTOCOL, MAX_MESSAGE_BYTES, CONFIRMATION_KINDS, confirmationCopy, parseApplyRefresh, parseRequest, parseThemePatch } from "../build/shared/contracts/manager.mjs";
 import { serve } from "../build/shared/core/ndjson.mjs";
 import { Operations } from "../build/shared/core/operations.mjs";
 import { OperationStore } from "../build/shared/core/operation-store.mjs";
+import { ManagerService } from "../build/shared/core/manager-service.mjs";
 import { parameters } from "../build/shared/core/theme-model.mjs";
 import { editTheme } from "../build/shared/core/theme-edit.mjs";
 import { themeFingerprint } from "../build/shared/core/theme-fingerprint.mjs";
@@ -98,6 +99,38 @@ const revision = "a".repeat(64);
 const theme = { source: "saved", id: "sample" };
 const request = (method, params = {}, requestId = "request-1") => ({ protocol: PROTOCOL, kind: "request", requestId, method, params });
 const code = expected => error => error.code === expected;
+
+test("restoring preset visibility does not conflict with another application's source capture", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "dreamskin-restore-capture-"));
+  let enterCapture, releaseCapture;
+  const capturing = new Promise(resolve => { enterCapture = resolve; });
+  const captureEnd = new Promise(resolve => { releaseCapture = resolve; });
+  let restores = 0;
+  const platform = { name: "windows", async inventory() {
+    enterCapture();
+    await captureEnd;
+    throw new ContractError("THEME_NOT_FOUND", "End the fixture capture without publishing a background.");
+  } };
+  const library = { async restorePresets() { restores++; return { restored: 2 }; } };
+  const runtime = { async close() {} };
+  const manager = new ManagerService(platform, undefined, undefined, root, library,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, runtime);
+  t.after(async () => { releaseCapture(); await manager.close(); await rm(root, { recursive: true, force: true }); });
+  const applying = manager.execute(request("claude.apply", {
+    operationId: `${manager.sessionId}:${randomUUID()}`, theme, expectedRevision: revision,
+  }));
+  try {
+    await Promise.race([capturing, applying.then(() => assert.fail("The application must enter source capture."))]);
+    assert.deepEqual(await manager.execute(request("themes.restorePresets")), { restored: 2 });
+    assert.equal(restores, 1);
+    await assert.rejects(manager.execute(request("themes.delete", {
+      operationId: `${manager.sessionId}:${randomUUID()}`, theme, expectedRevision: revision,
+    })), code("BUSY"), "A file deletion must still respect the ongoing source capture.");
+  } finally { releaseCapture(); }
+  const result = await applying;
+  assert.equal(result.state, "failed");
+  assert.equal(result.error.code, "THEME_NOT_FOUND");
+});
 
 test("background overlay opacity is optional, bounded and never backfilled by another parameter edit", () => {
   for (const value of [0, 0.58, 0.64, 1, null]) {
@@ -268,7 +301,7 @@ async function fixture(t, options = {}) {
     async apply(...args) { calls.apply.push(structuredClone(args)); executions++; if (options.fail) throw new Error("simulated connection loss");
       return { effects: { themeCommitted: true, rendererApplied: true, codexRestarted: options.codexRestarted === undefined ? false : options.codexRestarted }, committedRevision: revision,
         verifiedRendererRevision: revision, runtimeSessionId: options.runtimeSessionId ?? "fake-runtime" }; } };
-  const operations = new Operations(session, store, port, async () => null, async () => {});
+  const operations = new Operations(session, store, port, async () => null, options.validate ?? (async () => {}), undefined, undefined, options.runtimePort);
   t.after(async () => { try { await operations.close(); } finally { await rm(root, { recursive: true, force: true }); } });
   return { operations, store, root, port, session, calls, params: { operationId: `${session}:${randomUUID()}`, theme, expectedRevision: revision },
     executions: () => executions, drift() { fingerprint = "changed"; } };
@@ -296,7 +329,8 @@ test("a hot refresh operation identity cannot be reused with changed or removed 
   assert.equal(f.executions(), 1);
 });
 test("hot refresh fails without confirmation or writer execution when a restart would be required", async t => {
-  const f = await fixture(t, { confirm: true });
+  let pauses = 0;
+  const f = await fixture(t, { confirm: true, runtimePort: { async clearAfterApplyFailure() { pauses++; }, async execute() { pauses++; } } });
   const refresh = { activeRevision: "b".repeat(64), runtimeSessionId: "c".repeat(64), opacityOnly: true };
   const states = [];
   f.operations.onChanged = value => states.push(value.state);
@@ -307,6 +341,34 @@ test("hot refresh fails without confirmation or writer execution when a restart 
   assert.deepEqual(result.effects, { themeCommitted: false, rendererApplied: false, codexRestarted: false });
   assert.deepEqual(f.calls.preflight, [[theme, revision, refresh]]);
   assert.equal(f.executions(), 0); assert.deepEqual(f.calls.apply, []); assert.deepEqual(f.operations.activeIds, []);
+  assert.equal(pauses, 0, "A rejected refresh must not pause a newer successful publication.");
+});
+
+test("runtime changes during apply validation or preflight preserve the current renderer", async t => {
+  for (const stage of ["validation", "preflight"]) await t.test(stage, async t => {
+    let pauses = 0;
+    const reject = async () => { throw new ContractError("RUNTIME_CHANGED", "Another manager published a newer skin."); };
+    const f = await fixture(t, { ...(stage === "validation" ? { validate: reject } : {}),
+      runtimePort: { async clearAfterApplyFailure() { pauses++; }, async execute() { pauses++; } } });
+    if (stage === "preflight") f.port.preflight = reject;
+    await f.operations.apply(f.params); await f.operations.drain();
+    const result = await f.operations.get(f.params.operationId);
+    assert.equal(result.state, "failed"); assert.equal(result.error.code, "RUNTIME_CHANGED");
+    assert.deepEqual(result.effects, { themeCommitted: false, rendererApplied: false, codexRestarted: false });
+    assert.equal(f.executions(), 0); assert.equal(pauses, 0);
+  });
+});
+
+test("a real application failure retains native-panel cleanup effects without claiming success", async t => {
+  const f = await fixture(t);
+  const effects = { themeCommitted: true, rendererApplied: false, codexRestarted: false, pausedCommitted: true, rendererRemoved: true };
+  let executions = 0;
+  f.port.apply = async () => { executions++; return { effects, committedRevision: revision, verifiedRendererRevision: null, runtimeSessionId: null }; };
+  await f.operations.apply(f.params); await f.operations.drain();
+  const result = await f.operations.get(f.params.operationId);
+  assert.equal(result.state, "indeterminate"); assert.equal(result.error.code, "RENDERER_UNVERIFIED");
+  assert.deepEqual(result.effects, effects); assert.equal(result.verifiedRendererRevision, null);
+  await f.operations.apply(f.params); assert.equal(executions, 1);
 });
 test("hot refresh forwards its unchanged constraints to preflight and apply without restart", async t => {
   for (const opacityOnly of [false, true]) await t.test(opacityOnly ? "video opacity" : "full hot refresh", async t => {
@@ -351,7 +413,8 @@ test("hot refresh cannot report success after a restart, unknown restart effect 
   });
 });
 test("confirmation decline and fingerprint drift cannot execute the writer", async t => {
-  const f = await fixture(t, { confirm: true });
+  let pauses = 0;
+  const f = await fixture(t, { confirm: true, runtimePort: { async clearAfterApplyFailure() { pauses++; }, async execute() { pauses++; } } });
   await f.operations.apply(f.params); await f.operations.drain();
   const first = await f.operations.get(f.params.operationId);
   assert.equal(first.state, "awaitingConfirmation"); assert.equal(f.executions(), 0);
@@ -362,6 +425,7 @@ test("confirmation decline and fingerprint drift cannot execute the writer", asy
   assert.equal(changed.state, "awaitingConfirmation"); assert.notEqual(changed.confirmation.id, first.confirmation.id); assert.equal(f.executions(), 0);
   await f.operations.confirm({ operationId: first.id, confirmationId: changed.confirmation.id, accepted: false });
   assert.equal((await f.operations.get(first.id)).state, "cancelled"); assert.equal(f.executions(), 0);
+  assert.equal(pauses, 0, "Unconfirmed or stale requests must not clear the current renderer.");
 });
 test("confirmation is single-use and session close cancels an unused confirmation", async t => {
   const f = await fixture(t, { confirm: true, codexRestarted: true });

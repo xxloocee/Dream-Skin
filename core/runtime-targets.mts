@@ -3,19 +3,18 @@ import os from "node:os";
 import { ContractError } from "../contracts/manager.mjs";
 import { MAX_CONFIG_BYTES, optionalBytes, sha256 } from "./local-files.mjs";
 import { readAdapter } from "../platforms/factory.mjs";
-import { observedThemeDetails, themeDetails, themeListStamp } from "./theme-model.mjs";
+import { themeListStamp } from "./theme-model.mjs";
 import type { LocalTheme } from "./ports/platform.mjs";
 
 const defaults = new Map<string, { local: LocalTheme; stamp: string }>();
+// Other clients retain their explicit default-theme action. Codex runtime
+// reset uses removal and never calls this resolver.
 export async function defaultRuntimeTheme(applicationRoot: string, observe = false) {
-  // macOS resolves legacy aliases using the current active theme identity.
   const cacheSelection = observe && process.platform === "win32";
   const cached = cacheSelection ? defaults.get(applicationRoot) : null;
   if (cached && await themeListStamp(cached.local).catch(() => null) === cached.stamp) return cached.local;
   defaults.delete(applicationRoot);
   const adapter = readAdapter(applicationRoot);
-  // macOS stores the default at two known legacy aliases. A status read must
-  // not enumerate every user theme just to locate either of those files.
   if (adapter.defaultTheme) return adapter.defaultTheme();
   const id = process.platform === "win32" ? "preset-paper-light" : "preset-gothic-void-crusade";
   const themes = (await adapter.inventory()).themes;
@@ -27,15 +26,12 @@ export async function defaultRuntimeTheme(applicationRoot: string, observe = fal
   }
   return local;
 }
-export async function runtimeTargets(applicationRoot: string, state: string, observe = false) {
-  // Missing or invalid defaults disable reset; they never select another preset.
-  const local = await defaultRuntimeTheme(applicationRoot, observe).catch(() => null);
-  const details = local ? await (observe ? observedThemeDetails(local) : themeDetails(local)).catch(() => { defaults.delete(applicationRoot); return null; }) : null;
+export async function runtimeTargets(_applicationRoot: string, state: string, observe = false) {
   const appearance = await appearanceState(state).catch(error => {
     if (!observe) throw error;
     return { appearanceRevision: sha256([]), restoreAvailable: false };
   });
-  return { defaultTheme: details?.ref ?? null, defaultRevision: details?.revision ?? null, ...appearance };
+  return { defaultTheme: null, defaultRevision: null, ...appearance };
 }
 export async function appearanceState(state: string) {
   const codexHome = process.platform === "darwin" ? process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex") : path.join(os.homedir(), ".codex");

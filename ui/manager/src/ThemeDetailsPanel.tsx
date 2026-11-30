@@ -97,14 +97,17 @@ export function ThemeDetailsPanel({
   const selectedTheme = theme ?? selectedPreview;
   const currentTheme = targetControls?.activeTheme ?? activeTheme;
   const shown = selectedTheme ?? currentTheme;
-  const paused = targetControls?.paused ?? snapshot?.desired.paused;
+  const hasActiveTheme = targetControls ? !!targetControls.activeTheme : !!snapshot?.desired.theme;
+  const paused = targetControls ? targetControls.paused : !!snapshot?.desired.paused && !!snapshot?.desired.theme;
   const control = (action: "pause" | "resume" | "reset" | "restore") =>
     targetControls ? targetControls.onControl(action) : onControl?.(`skin.${action}`);
   const runtimeAllowed = (action: "pause" | "resume" | "reset" | "restore") =>
     !busy && (targetControls
       ? targetControls.allowed(action)
       : !!hello?.capabilities.methods.includes(`skin.${action}`) &&
-        (action !== "restore" || (!!snapshot?.runtime?.revision && !!snapshot.availability.restore?.allowed)));
+        (action === "pause" ? !!snapshot?.desired.theme && !snapshot.desired.paused :
+         action === "resume" ? !!snapshot?.desired.theme :
+         action !== "restore" || (!!snapshot?.runtime?.revision && !!snapshot.availability.restore?.allowed)));
 
   const canPlayOriginal =
     hello?.platform === "macos" &&
@@ -139,7 +142,7 @@ export function ThemeDetailsPanel({
   const isApplied = !!(appliedRef && shown && appliedRef.source === shown.ref.source && appliedRef.id === shown.ref.id);
   const currentName = targetControls?.currentName ?? (appliedRef
     ? activeTheme?.ref.source === appliedRef.source && activeTheme.ref.id === appliedRef.id ? activeTheme.name : appliedRef.id
-    : tr(paused ? "已暂停" : !snapshot ? "状态暂不可用" : snapshot.engine.health === "healthy" ? "尚未核验" : snapshot.engine.health === "stopped" ? "未运行" : "需要重新连接"));
+    : tr(!snapshot ? "状态暂不可用" : !snapshot.desired.theme ? (snapshot.renderer.status === "removed" || snapshot.engine.health === "healthy" ? "原生面板" : "未应用主题") : paused ? "已暂停" : snapshot.engine.health === "healthy" ? "尚未核验" : snapshot.engine.health === "stopped" ? "未运行" : "需要重新连接"));
 
   function setQuickValue(key: "shellOpacity" | "surfaceOpacity" | "bubbleOpacity", value: number | null) {
     setQuickError("");
@@ -217,7 +220,7 @@ export function ThemeDetailsPanel({
               </div>
             </div>
           ) : (
-            <div className="preview placeholder">{loading ? tr("正在读取详情…") : tr("尚无可预览的当前皮肤")}</div>
+            <div className="preview placeholder">{loading ? tr("正在读取详情…") : application === "codex" && snapshot && !snapshot.desired.theme ? tr("当前显示 Codex 原生面板") : tr("尚无可预览的当前皮肤")}</div>
           )}
         </div>
 
@@ -243,7 +246,7 @@ export function ThemeDetailsPanel({
             ) : (
               <>
                 <SparklesIcon className="btn-icon" />
-                <span>{tr(selectedTheme ? `应用到 ${applicationNames[application]}` : "继续当前皮肤")}</span>
+                <span>{tr(selectedTheme ? `应用到 ${applicationNames[application]}` : hasActiveTheme ? "继续当前皮肤" : "选择主题")}</span>
               </>
             )}
           </button>
@@ -364,10 +367,11 @@ export function ThemeDetailsPanel({
               type="button"
               className="inspector-action-btn"
               disabled={!runtimeAllowed("reset")}
+              title={application === "codex" ? tr("移除当前皮肤，显示 Codex 原本面板。") : undefined}
               onClick={() => control("reset")}
             >
               <RotateCcwIcon className="btn-icon-sm" />
-              <span>{tr("重置")}</span>
+              <span>{tr(application === "codex" ? "移除皮肤" : "重置")}</span>
             </button>
 
             {canRepair && (
