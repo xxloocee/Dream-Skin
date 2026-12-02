@@ -29,7 +29,7 @@ export async function defaultRuntimeTheme(applicationRoot: string, observe = fal
 export async function runtimeTargets(_applicationRoot: string, state: string, observe = false) {
   const appearance = await appearanceState(state).catch(error => {
     if (!observe) throw error;
-    return { appearanceRevision: sha256([]), restoreAvailable: false };
+    return { appearanceRevision: sha256([]), restoreAvailable: false, nativeAppearance: undefined };
   });
   return { defaultTheme: null, defaultRevision: null, ...appearance };
 }
@@ -41,5 +41,48 @@ export async function appearanceState(state: string) {
   const files = [config, backup, ...(process.platform === "win32" ? [backup + ".appearance.json", backup + ".startup-appearance.json"] : [])];
   const bytes = await Promise.all(files.map(file => optionalBytes(file, file === config ? path.dirname(config) : state, MAX_CONFIG_BYTES, 0)));
   return { appearanceRevision: sha256([Buffer.from(JSON.stringify(bytes.map(value => value !== null))), ...bytes.map(value => value ?? new Uint8Array())]),
-    restoreAvailable: bytes[0] !== null && bytes[1] !== null };
+    restoreAvailable: bytes[0] !== null && bytes[1] !== null,
+    nativeAppearance: bytes[0] ? nativeAppearance(bytes[0]) : undefined };
+}
+
+// Read only the desktop scalar from the already captured config. Like the native
+// config editors, track strings/comments and array depth before recognizing tables.
+function nativeAppearance(bytes: Uint8Array): "light" | "dark" | undefined {
+  let desktop = false, arrayDepth = 0, multiline: string | null = null;
+  let appearance: "light" | "dark" | undefined;
+  for (const line of Buffer.from(bytes).toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    const continued = multiline !== null || arrayDepth > 0;
+    let structure = "", quote: string | null = null;
+    for (let index = 0; index < line.length; index++) {
+      const character = line[index];
+      if (multiline) {
+        if (multiline === '"""' && character === "\\") { index++; continue; }
+        if (line.startsWith(multiline, index)) { index += 2; multiline = null; }
+        continue;
+      }
+      if (quote) {
+        if (quote === '"' && character === "\\") { index++; continue; }
+        if (character === quote) quote = null;
+        continue;
+      }
+      if (character === "#") break;
+      if (character === '"' || character === "'") {
+        if (line.startsWith(character.repeat(3), index)) { multiline = character.repeat(3); index += 2; }
+        else quote = character;
+      } else structure += character;
+    }
+    if (!continued && structure.trimStart().startsWith("[")) {
+      desktop = /^[\t ]*\[[\t ]*(?:desktop|"desktop"|'desktop')[\t ]*\][\t ]*(?:#.*)?$/.test(line);
+      continue;
+    }
+    if (!continued && desktop) {
+      const setting = /^[\t ]*(?:appearanceTheme|"appearanceTheme"|'appearanceTheme')[\t ]*=[\t ]*(["'])(light|dark)\1[\t ]*(?:#.*)?$/.exec(line);
+      if (setting) appearance = setting[2] as "light" | "dark";
+    }
+    for (const character of structure) {
+      if (character === "[") arrayDepth++;
+      else if (character === "]") arrayDepth--;
+    }
+  }
+  return appearance;
 }

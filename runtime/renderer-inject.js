@@ -1077,6 +1077,7 @@
     for (const host of dialogHosts) clearNodes.add(host);
     const candidates = new Set([
       ...genericNodes(NEUTRAL_SURFACE_SELECTOR), ...genericNodes(SURFACE_BOUNDARIES),
+      ...selectorNodes("settings-content"),
       ...clearNodes,
       ...composerNodes, ...selectorNodes("home-utility"),
       ...[...parts].filter(([, part]) => part === "sidebar" || part === "dialog").map(([node]) => node),
@@ -1193,7 +1194,7 @@
     const overlay = selectorHit("overlay-menu") || selectorHit("overlay-dialog") ||
       selectorHit("overlay-popper");
     let baseState = "thread";
-    if (selectorHit("settings-panel") || selectorHit("appearance-radio") ||
+    if (selectorHit("settings-content") || selectorHit("settings-panel") || selectorHit("appearance-radio") ||
       stableTestidHit("theme-preview")) baseState = "settings";
     else if (selectorHit("home-icon") || selectorHit("home-route")) baseState = "home";
     else if (!selectorHit("shell-main") && !document.querySelector('main, [role="main"]')) baseState = "settings";
@@ -1440,7 +1441,7 @@
       childList: true, subtree: true, attributes: true,
       // Ignore our own part/surface attributes and inline palette writes.
       attributeFilter: ["class", "role", "popover", "data-anchor-positioning", "data-composer-surface-variant",
-        "data-composer-utility-rail",
+        "data-composer-utility-rail", "data-settings-panel",
         "data-composer-home-utility-bar-position", "data-summary-panel-variant",
         "data-radix-popper-content-wrapper", "data-testid", "contenteditable",
         "aria-hidden", "tabindex"],

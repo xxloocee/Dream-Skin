@@ -271,7 +271,7 @@ export function ThemeDetailsPanel({
 
               <label className="quick-slider-row" title={tr("面板不透明度（输入框、工具面板等）")}>
                 <DropletsIcon className="slider-icon" />
-                <span className="slider-title-inline">{tr("面板透光")}</span>
+                <span className="slider-title-inline">{tr("面板不透明度")}</span>
                 <input
                   type="range"
                   aria-label={tr("面板不透明度（输入框、工具面板等）")}
@@ -288,7 +288,7 @@ export function ThemeDetailsPanel({
               {(application === "codex" || application === "antigravity") && (
                 <label className="quick-slider-row" title={tr("消息气泡不透明度（用户与助手）")}>
                   <SunIcon className="slider-icon" />
-                  <span className="slider-title-inline">{tr("气泡透光")}</span>
+                  <span className="slider-title-inline">{tr("气泡不透明度")}</span>
                   <input
                     type="range"
                     aria-label={tr("消息气泡不透明度（用户与助手）")}

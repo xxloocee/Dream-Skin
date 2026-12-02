@@ -1467,7 +1467,7 @@ function App() {
 
   return (
     <LanguageContext.Provider value={language}>
-      <NativeAppearanceContext.Provider value={{ claude: claude.snapshot?.nativeAppearance, dsh: dsh.snapshot?.nativeAppearance, "dsh-next": dshNext.snapshot?.nativeAppearance, antigravity: antigravity.snapshot?.nativeAppearance }}>
+      <NativeAppearanceContext.Provider value={{ codex: snapshot?.nativeAppearance, claude: claude.snapshot?.nativeAppearance, dsh: dsh.snapshot?.nativeAppearance, "dsh-next": dshNext.snapshot?.nativeAppearance, antigravity: antigravity.snapshot?.nativeAppearance }}>
       <div className="app" data-ui-style={uiStyle}>
         <div className="ambient-canvas" aria-hidden="true">
           <div className="ambient-orb orb-primary" />

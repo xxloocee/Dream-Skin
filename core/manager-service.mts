@@ -498,6 +498,7 @@ export class ManagerService {
     const controlReason = !this.operations || !this.runtimePort ? "METHOD_UNSUPPORTED" : writerBusy ? "BUSY" : !runtime || runtime.recoveryRequired ? "RUNTIME_UNAVAILABLE" : null;
     const recoveryReason = !this.operations || !this.runtimePort ? "METHOD_UNSUPPORTED" : writerBusy ? "BUSY" : !runtime ? "RUNTIME_UNAVAILABLE" : null;
     return { backendSessionId: this.sessionId, sequence, observedAt,
+      ...(runtime?.nativeAppearance ? { nativeAppearance: runtime.nativeAppearance } : {}),
       desired: { theme, revision: runtime?.activeRevision ?? null, paused },
       engine: { health: value.health, runtimeSessionId: inspected?.runtimeSessionId ?? runtime?.runtimeSessionId ?? null },
       runtime: { revision: runtime?.revision ?? null, activeRevision: runtime?.activeRevision ?? null, engineRevision: runtime?.engineRevision ?? null, runningEngineRevision: runtime?.runningEngineRevision ?? null, upgradeRequired: runtime?.upgradeRequired ?? false },

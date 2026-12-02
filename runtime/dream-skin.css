@@ -12,6 +12,9 @@
   --ds-purple: #9d94a3;
   --ds-text: #edf0f1;
   --ds-muted: #a3aaae;
+  /* Keep the theme's hue while bringing secondary UI text closer to body
+     text. Opacity belongs to surfaces, not to ordinary reading text. */
+  --ds-readable-muted: color-mix(in srgb, var(--ds-muted) 65%, var(--ds-text));
   --ds-line: rgba(130, 152, 163, .24);
   --ds-bg-rgb: 17 19 24;
   --ds-panel-rgb: 25 28 34;
@@ -112,7 +115,7 @@ html[data-dream-skin="active"][data-dream-shell="light"] {
   --ds-immersive-chrome: rgb(var(--ds-panel-rgb) / .34);
   --ds-immersive-composer: var(--ds-surface-background);
   --ds-immersive-composer-solid: var(--ds-surface-background);
-  --ds-immersive-line: rgb(var(--ds-accent-rgb) / .24);
+  --ds-immersive-line: rgb(var(--ds-muted-rgb) / .42);
   --ds-task-immersive-edge: rgb(var(--ds-panel-rgb) / .86);
   --ds-task-immersive-mid: rgb(var(--ds-panel-rgb) / .78);
   --ds-task-immersive-far: rgb(var(--ds-panel-rgb) / .66);
@@ -139,6 +142,21 @@ html[data-dream-skin="active"] {
   html[data-dream-skin="active"] [data-ds-surface="panel"] {
     background: var(--ds-surface-background) !important;
     backdrop-filter: var(--ds-surface-filter) !important;
+  }
+
+  /* The composer already owns one surface. Blur that same plane rather
+     than adding a second tint or imposing a minimum panel opacity. */
+  html[data-dream-skin="active"] [data-ds-part="composer"][data-ds-surface="panel"] {
+    --ds-surface-filter: blur(14px) saturate(106%);
+    border-color: rgb(var(--ds-muted-rgb) / .42) !important;
+  }
+
+  /* This is the settings content boundary, not the navigation button slug.
+     The binder keeps nested neutral wrappers clear and retains the user's
+     panel alpha, including zero. */
+  html[data-dream-skin="active"] __DREAM_SELECTOR_SETTINGS_CONTENT__[data-ds-surface="panel"] {
+    --ds-surface-filter: blur(14px) saturate(106%);
+    box-shadow: inset 1px 0 rgb(var(--ds-muted-rgb) / .24) !important;
   }
 
   html[data-dream-skin="active"] [data-ds-surface="clear"] {
@@ -225,14 +243,6 @@ html[data-dream-skin="active"] {
     background: var(--ds-shell-background);
   }
 
-  /* Home showcases the artwork with a lighter window-wide tint. The home
-     part disappears on entering a conversation, restoring the existing tint.
-     Fade only this decorative plane, never the UI or floating panels. */
-  html[data-dream-skin="active"][data-dream-art-wide="true"]:not([data-dream-task-mode="off"])
-    body:has([data-ds-part="home"])::before {
-    opacity: .55;
-  }
-
   html[data-dream-skin="active"][data-dream-art-wide="true"]:not([data-dream-task-mode="off"]) #codex-dream-skin-video {
     z-index: -2 !important;
   }
@@ -259,12 +269,57 @@ html[data-dream-skin="active"] {
 html[data-dream-skin="active"] [class~="bg-token-dropdown-background"] {
   color: var(--ds-text);
   --color-token-foreground: var(--ds-text);
-  --color-token-text-secondary: var(--ds-muted);
-  --color-token-muted-foreground: var(--ds-muted);
-  --color-token-description-foreground: var(--ds-muted);
+  --color-token-text-secondary: var(--ds-readable-muted);
+  --color-token-muted-foreground: var(--ds-readable-muted);
+  --color-token-description-foreground: var(--ds-readable-muted);
   --color-token-list-hover-background: rgb(var(--ds-panel-2-rgb) / .9);
   --color-token-border: var(--ds-line);
   --color-token-border-default: var(--ds-line);
+}
+
+/* Match only neutral native text utilities. Keep semantic colors, code,
+   terminal output and theme swatches under their own color systems. Do not
+   reset element opacity: disabled states and activity animations rely on it. */
+html[data-dream-skin="active"] :is(
+  [class~="text-secondary"],
+  [class~="text-tertiary"],
+  [class~="text-token-text-secondary"],
+  [class~="text-token-muted-foreground"],
+  [class~="text-token-description-foreground"],
+  [class~="text-token-input-placeholder-foreground"]
+):not(:where(
+  pre, pre *, code, code *, diffs-container, diffs-container *,
+  [class~="group/file-diff"], [class~="group/file-diff"] *,
+  [data-testid="theme-preview"], [data-testid="theme-preview"] *,
+  .xterm, .xterm *
+)) {
+  color: var(--ds-readable-muted) !important;
+}
+
+/* Native accent switches expose separate checked colors from their neutral
+   tone. Scope these tokens to settings controls, not semantic status colors
+   or the appearance preview artwork. */
+html[data-dream-skin="active"] __DREAM_SELECTOR_SETTINGS_CONTENT__
+  [role="switch"]:not(:where([data-testid="theme-preview"] *)) {
+  --switch-track-color-checked: var(--ds-accent) !important;
+  --switch-thumb-color-checked: var(--ds-on-accent) !important;
+}
+
+html[data-dream-skin="active"] __DREAM_SELECTOR_SETTINGS_CONTENT__
+  [role="switch"]:focus-visible:not(:where([data-testid="theme-preview"] *)) {
+  --tw-ring-color: var(--ds-accent) !important;
+}
+
+html[data-dream-skin="active"] __DREAM_SELECTOR_SETTINGS_CONTENT__
+  __DREAM_SELECTOR_APPEARANCE_RADIO__:focus-visible + span {
+  outline-color: var(--ds-accent) !important;
+}
+
+/* Appearance radios use a separate border overlay beside their SVG sample.
+   Color only that selected frame; the sample still shows the native theme. */
+html[data-dream-skin="active"] __DREAM_SELECTOR_SETTINGS_CONTENT__
+  __DREAM_SELECTOR_APPEARANCE_RADIO__:checked + span > [class~="border-ring"] {
+  border-color: var(--ds-accent) !important;
 }
 
 html[data-dream-skin="active"]:is([data-dream-art-safe="left"], [data-dream-art-safe-area="left"]) {
@@ -425,13 +480,13 @@ html[data-dream-skin="active"] __DREAM_SELECTOR_LEFT_PANEL__ [class*="text-token
 }
 
 html[data-dream-skin="active"] __DREAM_SELECTOR_LEFT_PANEL__ [class*="text-token-input-placeholder-foreground"] {
-  color: rgb(var(--ds-muted-rgb) / .92) !important;
+  color: var(--ds-readable-muted) !important;
 }
 
 /* Preserve native inline color declarations for sidebar indicators without
    mistaking background-color or custom properties for a foreground color. */
 html[data-dream-skin="active"] __DREAM_SELECTOR_LEFT_PANEL__ svg:not([style^="color:"]):not([style*=";color:"]):not([style*="; color:"]) {
-  color: rgb(var(--ds-muted-rgb) / .96) !important;
+  color: var(--ds-readable-muted) !important;
 }
 
 /* The conversation row already paints hover and selection across its width. */
@@ -939,7 +994,7 @@ html[data-dream-skin="active"] __DREAM_SELECTOR_HOME_ROUTE__ __DREAM_SELECTOR_GA
   content: var(--dream-skin-tagline, "把喜欢的画面变成可交互的 Codex 工作台。");
   display: block;
   margin-top: 13px;
-  color: rgb(var(--ds-text-rgb) / .76);
+  color: var(--ds-readable-muted);
   font-size: 13px;
   line-height: 1.5;
   font-weight: 500;
@@ -1339,7 +1394,7 @@ html[data-dream-skin="active"][data-dream-shell="light"][data-dream-art-wide="tr
 
 html[data-dream-skin="active"][data-dream-shell="light"]
   __DREAM_SELECTOR_COMPOSER_CHROME__ p.placeholder::after {
-  color: rgb(var(--ds-muted-rgb) / .78) !important;
+  color: var(--ds-readable-muted) !important;
   opacity: 1 !important;
 }
 
@@ -1393,7 +1448,7 @@ html[data-dream-skin="active"][data-dream-shell="light"][data-dream-art-wide="tr
 
 html[data-dream-skin="active"] __DREAM_SELECTOR_HOME_UTILITY__ button,
 html[data-dream-skin="active"] __DREAM_SELECTOR_COMPOSER_CHROME__ button:not([class~="bg-token-foreground"]) {
-  color: var(--ds-muted) !important;
+  color: var(--ds-readable-muted) !important;
 }
 
 html[data-dream-skin="active"] __DREAM_SELECTOR_HOME_UTILITY__ button svg,
@@ -1413,7 +1468,7 @@ html[data-dream-skin="active"] __DREAM_SELECTOR_COMPOSER_CHROME__ button:not([cl
 }
 
 html[data-dream-skin="active"] __DREAM_SELECTOR_COMPOSER_CHROME__ p.placeholder::after {
-  color: rgb(var(--ds-muted-rgb) / .82) !important;
+  color: var(--ds-readable-muted) !important;
   opacity: 1 !important;
 }
 
@@ -1620,7 +1675,7 @@ html[data-dream-skin="active"] __DREAM_SELECTOR_HOME_ROUTE__ div:has(> .horizont
   left: 13px;
   top: 6px;
   z-index: 2;
-  color: var(--ds-muted);
+  color: var(--ds-readable-muted);
   font-size: 12px;
   font-weight: 720;
   letter-spacing: 0;

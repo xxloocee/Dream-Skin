@@ -89,9 +89,13 @@ export function MediaPreview({ client, target, name, parameters = null, visible,
   }, [resource, active, error, thumbnail, image.width, image.height]);
   const params = previewParameters(parameters ?? emptyParameters, {}, systemDark), layout = previewLayout(image, viewport, params);
   const dark = params.appearance === "dark" || params.appearance === "auto" && systemDark;
-  const rgb = application !== "codex" ? dark ? "24,24,28" : "248,247,244" : dark ? "24, 28, 34" : "248, 249, 251";
+  // Static Codex illustration uses the runtime's default shell/panel palette;
+  // custom theme CSS and sampled wallpaper colors remain renderer-owned.
+  const rgb = application !== "codex" ? dark ? "24,24,28" : "248,247,244" : dark ? "25,28,34" : "250,251,251";
+  const shellRgb = application === "codex" && dark ? "17,19,24" : rgb;
   const style = { "--preview-surface": `rgba(${rgb},${params.surfaceOpacity})`, "--preview-bubble": `rgba(${rgb},${application === "codex" || application === "antigravity" ? params.bubbleOpacity : 0})`,
-    "--preview-shell": `rgba(${rgb},${params.shellOpacity})`,
+    "--preview-shell": `rgba(${shellRgb},${params.shellOpacity})`,
+    "--preview-codex-line": dark ? "rgba(163,170,174,.42)" : "rgba(104,113,118,.42)",
     "--preview-claude-sidebar": `rgba(${rgb},${params.surfaceOpacity! * .5})`,
     "--preview-accent": params.accent ?? (application === "antigravity" ? dark ? "#2F71E3" : "#2F75C3" : dark ? "#E9CB7B" : "#80602C") } as CSSProperties;
   const mode = application !== "codex" ? "full" : params.taskMode === "auto" ? "ambient" : params.taskMode ?? "ambient";

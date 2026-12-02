@@ -44,10 +44,12 @@ export async function captureRuntime(root: string, state: string, platform: "win
     throw new ContractError("RUNTIME_CHANGED", "Runtime state changed while reading; refresh before controlling the skin.");
   }
   const current = before ? jsonObject(before) : null;
-  return { ...probe, ...targets, ...engine,
+  // Preview appearance is advisory; keep it out of operation consistency checks.
+  const { nativeAppearance, ...revisionTargets } = targets;
+  return { ...probe, ...revisionTargets, nativeAppearance, ...engine,
     watcherIdentity: current ? sha256([Buffer.from(JSON.stringify([current.injectorPid, current.injectorStartedAt, current.injectorPath, current.nodePath]))]) : null,
     activeTheme: details?.ref ?? null, activeRevision: details?.revision ?? null,
-    revision: sha256([Buffer.from(JSON.stringify({ fingerprint: probe.fingerprint, paused: probe.paused, active: details?.revision ?? null, activeConfigPresent: activeConfig !== null, statePresent: before !== null, pausePresent: pause !== null, targets, engine })), before ?? new Uint8Array(), pause ?? new Uint8Array(), activeConfig ?? new Uint8Array()]),
+    revision: sha256([Buffer.from(JSON.stringify({ fingerprint: probe.fingerprint, paused: probe.paused, active: details?.revision ?? null, activeConfigPresent: activeConfig !== null, statePresent: before !== null, pausePresent: pause !== null, targets: revisionTargets, engine })), before ?? new Uint8Array(), pause ?? new Uint8Array(), activeConfig ?? new Uint8Array()]),
     rendererRemoved: null, rendererUnavailable: probe.processRunning === false && probe.runtimeSessionId === null,
   } as RuntimeState;
 }

@@ -112,6 +112,7 @@ export interface ManagerSnapshot {
   backendSessionId: string;
   sequence: number;
   observedAt: string;
+  nativeAppearance?: "light" | "dark";
   desired: { theme: ThemeRef | null; revision: string | null; paused: boolean | null };
   engine: { health: "healthy" | "stopped" | "stale" | "degraded" | "mismatch" | "unknown"; runtimeSessionId: string | null };
   renderer: {

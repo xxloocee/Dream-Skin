@@ -7,6 +7,7 @@ export interface RuntimeState {
   runtimeSessionId: string | null; rendererRemoved: boolean | null; rendererUnavailable: boolean;
   watcherVerified?: boolean;
   defaultTheme: ThemeRef | null; defaultRevision: string | null; appearanceRevision: string; restoreAvailable: boolean;
+  nativeAppearance?: "light" | "dark";
   engineRevision: string | null; runningEngineRevision: string | null; upgradeRequired: boolean;
   watcherIdentity: string | null;
 }

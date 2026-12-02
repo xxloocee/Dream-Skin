@@ -3,6 +3,13 @@
   "description": "双端统一选择器契约。scope 与 required 来自双端 DOM 快照实测；shell-main 与 header-tint 另由 2026-07-31 Codex 26.727.40816 真实 macOS renderer 复核。doctor / CI 应逐条 querySelector 并按 tier 判级：L1 缺失=皮肤主行为受损，L2 缺失=精修静默降级。",
   "sourceInspections": [
     {
+      "date": "2026-12-02",
+      "version": "26.1120.6357.0",
+      "platform": "windows",
+      "evidence": "只读本机安装包 app.asar：webview/assets/async/886197.c743fd93b0.js 的 nK 在两种设置布局中均以 data-settings-panel 标识实际内容容器，导航另置；181649.8480631449.js 的设置项使用 data-settings-search-entry 及 text-secondary/text-tertiary。366996.9782070574.js 的 switch 用 --switch-track-color-checked / --switch-thumb-color-checked 绘制 accent 选中状态；25051.1c498ad26b.js 的外观选项为 input[name=appearance-theme] 相邻 span 内的 border-ring 选中边框，SVG 样本独立。设置内容复用 surface binder，仅最外层中性面板绘制用户设定透明度，嵌套包装层保持 clear；不将 data-settings-panel-slug 导航按钮当作内容容器。",
+      "limits": "静态安装包证据；未读取真实会话 DOM、未向客户端注入或重启、未运行测试或构建，未做修复后双端视觉验收。"
+    },
+    {
       "date": "2026-11-21",
       "version": "26.1117.3838.0",
       "platform": "windows",
@@ -164,6 +171,7 @@
     { "key": "thread-composer-backdrop", "selector": "[class~=\"pointer-events-none\"][class~=\"absolute\"]:has([data-thread-composer-backdrop] [data-composer-body])", "tier": "L2", "scope": "thread", "required": false, "notes": "26.1111 输入区外层通过 ::before/::after 绘制底部渐变和底色；复用原生 [data-thread-composer-backdrop] [data-composer-body] 开启条件及定位语义，支持 footer 位于滚动容器内的 default 和位于其外的 compact 布局，不依赖模块名/hash。仅清除伪元素背景，不得隐藏容器或更改布局；Windows 安装包只读确认，尚未做修复后双端实机视觉验收。" },
     { "key": "message", "selector": ":is([data-message-author-role], [data-local-conversation-user-anchor], [data-local-conversation-final-assistant])", "tier": "L2", "scope": "thread", "required": false, "notes": "用户与助手消息的稳定语义边界；兼容旧版 role 属性和 Codex 26.727+ 语义属性。当前全宽 user anchor 在运行时优先映射到内部自适应圆角气泡，找不到气泡时保留旧版 anchor fallback" },
     { "key": "settings-panel", "selector": "[data-settings-panel-slug=\"general-settings\"]", "tier": "L2", "scope": "settings", "required": false, "notes": "Codex 26.727 设置页稳定导航锚点；设置页可先落在 General，不再保证 appearance-theme 或 theme-preview 存在" },
+    { "key": "settings-content", "selector": "[data-settings-panel]", "tier": "L2", "scope": "settings", "required": false, "notes": "26.1120.6357.0 Windows 安装包静态确认的实际设置内容容器，与 data-settings-panel-slug 导航锚点不同。复用中性 surface 绑定，未知或缺失布局不猜测；尚未做修复后双端实机验收。" },
     { "key": "appearance-radio", "selector": "input[name=\"appearance-theme\"]", "tier": "L2", "scope": "settings", "required": false, "notes": "旧版外观三选一；新设置页可能仅有 settings-panel" },
     { "key": "overlay-menu", "selector": "[role=\"menu\"]", "tier": "L2", "scope": "overlay", "required": false },
     { "key": "overlay-dialog", "selector": "[role=\"dialog\"]", "tier": "L2", "scope": "overlay", "required": false },
