@@ -21,6 +21,7 @@ jobs:
         run: node tools/sync-runtime-assets.mjs --check
       - name: Run shared renderer and selector tests
         run: |
+          node --test tests/claude-code-page.test.mjs
           node tools/renderer-runtime.test.mjs
           node tools/check-selector-provenance.test.mjs
           node tests/custom-framing-runtime.test.mjs .
