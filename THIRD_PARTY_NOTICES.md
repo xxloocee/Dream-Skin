@@ -35,6 +35,8 @@ Node.js 按其许可证和随附的第三方许可条款提供。发布目录中
 
 当前唯一管理器使用 React 18.3.1、React DOM 18.3.1 和 scheduler 0.23.2；组装从实际 `node_modules` 复制原始 MIT LICENSE 到包内 `THIRD_PARTY/*-LICENSE.txt`。开发依赖及解析版本见根 `package.json`、`package-lock.json`；Vite/TypeScript 仅用于构建。
 
+macOS 的 Claude Desktop 调试连接使用 ws 8.23.1，随包许可证位于 `Contents/Resources/shared/node_modules/ws/LICENSE`。
+
 Windows 原生壳使用 Microsoft WebView2 SDK 1.0.2903.40、Newtonsoft.Json 13.0.3 和 .NET Framework 4.8。组装从 NuGet assets 指向的包中复制 WebView2 `LICENSE.txt`/`NOTICE.txt` 与 Newtonsoft `LICENSE.md`，放入 `THIRD_PARTY/<组件>/<版本>/`。WebView2 Evergreen Runtime 和 .NET Framework 4.8 由系统提供；ReferenceAssemblies.net48 仅为构建参考包。相关版本声明和锁位于 `hosts/windows/`。
 
 Mac 原生壳使用系统 AppKit、WebKit、ImageIO、AVFoundation，无第三方 Swift 包。包内业务 Node 与平台 Node 各保留原始许可证；不使用 Codex 内部 Node。

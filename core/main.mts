@@ -16,6 +16,7 @@ import { PlatformRuntime } from "../platforms/runtime.mjs";
 import { FixedCommunityHTTP } from "../platforms/community-http.mjs";
 import { PlatformUpdates } from "../platforms/updates.mjs";
 import { PlatformMaintenance } from "../platforms/maintenance.mjs";
+import { MacAppearanceRuntime } from "../platforms/macos/appearance-runtime.mjs";
 import { WindowsClaudeRuntime } from "../platforms/windows/claude-runtime.mjs";
 import { WindowsDshRuntime } from "../platforms/windows/dsh-runtime.mjs";
 import { defaultRuntimeTheme } from "./runtime-targets.mjs";
@@ -49,11 +50,11 @@ try {
     manager && directory ? new FixedCommunityHTTP() : undefined,
     manager && directory ? new PlatformUpdates(root, state) : undefined,
     manager && directory && platform.name === "macos" ? new PlatformMaintenance(root, state) : undefined,
-    manager && platform.name === "windows" ? new WindowsClaudeRuntime(root) : undefined,
+    manager ? (platform.name === "windows" ? new WindowsClaudeRuntime(root) : new MacAppearanceRuntime(root, "claude")) : undefined,
     () => defaultRuntimeTheme(root), mediaMetadataInspector(root, platform.name),
-    manager && platform.name === "windows" ? new WindowsDshRuntime(root) : undefined,
-    manager && platform.name === "windows" ? new WindowsDshRuntime(root, "dsh-next") : undefined,
-    manager && platform.name === "windows" ? new WindowsDshRuntime(root, "antigravity") : undefined);
+    manager ? (platform.name === "windows" ? new WindowsDshRuntime(root) : new MacAppearanceRuntime(root, "dsh")) : undefined,
+    manager ? (platform.name === "windows" ? new WindowsDshRuntime(root, "dsh-next") : new MacAppearanceRuntime(root, "dsh-next")) : undefined,
+    manager ? (platform.name === "windows" ? new WindowsDshRuntime(root, "antigravity") : new MacAppearanceRuntime(root, "antigravity")) : undefined);
   // Stop input first; serve finishes its current request before close drains jobs.
   const shutdown = () => { service.stopAccepting(); process.stdin.destroy(); };
   process.stdout.on("error", shutdown);

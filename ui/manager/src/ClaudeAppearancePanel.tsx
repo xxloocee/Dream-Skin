@@ -84,7 +84,7 @@ export function AppearancePanel({
               ))}
             {!supported && (
               <p className="muted">
-                {tr(target === "claude" ? "Claude Desktop 换肤目前仅支持 Windows。" : `${applicationNames[target]} 换肤目前仅支持 Windows，macOS 暂不支持。`)}
+                {hello?.platform === "macos" ? tr("当前管理器未提供此应用的换肤功能。") : tr(target === "claude" ? "Claude Desktop 换肤目前仅支持 Windows。" : `${applicationNames[target]} 换肤目前仅支持 Windows，macOS 暂不支持。`)}
               </p>
             )}
           </>

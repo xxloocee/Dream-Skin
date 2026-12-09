@@ -32,6 +32,7 @@ export const messages: Readonly<Record<string, string>> = {
   "Claude Desktop 当前皮肤": "Current Claude Desktop skin",
   "Claude Desktop 参数已保存。": "Claude Desktop settings saved.",
   "Claude Desktop 操作已完成。": "Claude Desktop action completed.",
+  "当前管理器未提供此应用的换肤功能。": "Skin controls for this app are unavailable in the current manager.",
   "Claude Desktop 换肤目前仅支持 Windows。": "Claude Desktop skins currently require Windows.",
   "在 Claude Desktop 的 Developer 菜单开启 Enable Main Process Debugger，然后刷新。": "In Claude Desktop, choose Developer → Enable Main Process Debugger, then refresh.",
   "读取参数失败，请重新选择主题。": "Could not load settings. Select the theme again.",

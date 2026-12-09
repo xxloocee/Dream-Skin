@@ -30,6 +30,7 @@ else
   /usr/bin/lipo -create "${BINARIES[@]}" -output "$CONTENTS/MacOS/DreamSkinSharedHost"
 fi
 /usr/bin/ditto "$ROOT/build/shared" "$RESOURCES/shared"
+/usr/bin/ditto "$ROOT/node_modules/ws" "$RESOURCES/shared/node_modules/ws"
 /usr/bin/ditto "$ROOT/build/ui/manager" "$RESOURCES/ui/manager"
 /usr/bin/ditto "$ROOT/macos/assets" "$ENGINE/assets"
 for preset in gothic-void-crusade ink-feather-glow silver-glass-dream tyndall-rays hokuriku-road cold-elegance summer-forest; do

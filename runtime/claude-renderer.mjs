@@ -265,7 +265,7 @@ export async function claudeRendererOperation(action, payload, layout, loadMedia
   const pendingKey = `__dreamskin${namespace}PendingV1`;
   const readyKey = `__dreamskin${namespace}ReadyV1`;
   const startupKey = `__dreamskin${namespace}StartupV1`;
-  const marker = `data-dreamskin-${target}-v1`;
+  const marker = `data-dreamskin-${target === 'claude-macos' ? 'claude' : target}-v1`;
   const nativeAppearance = () => document.body?.matches('.dark, .theme-dark') ? 'dark'
     : document.body?.matches('.light, .theme-light') ? 'light'
     : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -274,9 +274,12 @@ export async function claudeRendererOperation(action, payload, layout, loadMedia
     ? location.protocol === 'https:' && location.hostname === '127.0.0.1'
     : (target === 'dsh' || target === 'dsh-next')
     ? location.protocol === 'dsh-app:' && location.hostname === 'app' && location.pathname === '/'
-    : location.protocol === 'app:' && location.hostname === 'localhost' &&
+    : ((location.protocol === 'app:' && location.hostname === 'localhost') ||
+      (target === 'claude-macos' && location.origin === 'https://claude.ai')) &&
     (location.pathname === '/epitaxy' || location.pathname.startsWith('/epitaxy/')) &&
-    [...document.querySelectorAll('iframe,webview')].every(frame => window[startupKey]?.frames.has(frame))) && window.top === window;
+    [...document.querySelectorAll('iframe,webview')].every(frame => window[startupKey]?.frames.has(frame) ||
+      (target === 'claude-macos' && frame.tagName === 'IFRAME' && !frame.hasAttribute('src') && !frame.hasAttribute('srcdoc') &&
+       frame.contentDocument?.URL === 'about:blank' && getComputedStyle(frame).visibility === 'hidden'))) && window.top === window;
   const validPage = () => validBoundary() && (target === 'antigravity' ? !!document.querySelector('#root .agy-shell')
     : (target === 'dsh' || target === 'dsh-next') ? !!document.querySelector('#root')?.firstElementChild
     : !!document.querySelector('main.dframe-content') && !!document.querySelector('aside.dframe-sidebar') && !!document.querySelector('.dframe-root'));
@@ -631,7 +634,8 @@ export function installClaudeMainController(electron, rendererSource, target = '
       const url = new URL(page.getURL());
       return target === 'antigravity' ? url.protocol === 'https:' && url.hostname === '127.0.0.1'
         : (target === 'dsh' || target === 'dsh-next') ? url.protocol === 'dsh-app:' && url.hostname === 'app' && url.pathname === '/'
-        : url.protocol === 'app:' && url.hostname === 'localhost' && (anyRoute || url.pathname === '/epitaxy' || url.pathname.startsWith('/epitaxy/'));
+        : ((url.protocol === 'app:' && url.hostname === 'localhost') || (target === 'claude-macos' && url.origin === 'https://claude.ai')) &&
+          ((anyRoute && url.protocol === 'app:') || url.pathname === '/epitaxy' || url.pathname.startsWith('/epitaxy/'));
     }
     catch { return false; }
   };
@@ -841,7 +845,8 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     if(!electron?.webContents||!electron.app)return {supported:false};
     const rendererSource=${factory};
     let controller=globalThis[${controllerKey}];
-    ${action === 'apply' || native && action === 'configureStartup' ? `let savedStartupSource, migrationStartupError=null, controllerMigrated=false;
+    ${target === 'claude-macos' && action === 'inspect' ? 'if(controller?.rendererSourceKey!==rendererSource.toString())controller=null;' : ''}
+    ${action === 'apply' || (native || target === 'claude-macos') && action === 'configureStartup' ? `let savedStartupSource, migrationStartupError=null, controllerMigrated=false;
     if(controller&&(controller.controllerVersion!==${native ? 7 : 2}||controller.rendererSourceKey!==rendererSource.toString())){
       const previous=controller;
       // Legacy DSH startup strings embed base64 video. Reconfigure those from
@@ -873,7 +878,7 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
       if(result.cancelled)return result;
       if(globalThis[${controllerKey}]!==controller||globalThis[${dispatchKey}]!==dispatch)return {...result,cancelled:true};
       if(!result.results.some(row=>row.failed||row.renderer!=='removed'))controller.configuredStartupSource=source;
-      return ${native ? '{...result,controllerMigrated}' : 'result'};` : action === 'apply' ? `const result=await controller.command('apply',${JSON.stringify(payload)},null,${JSON.stringify(target !== 'claude' && playStartup)});
+      return ${native || target === 'claude-macos' ? '{...result,controllerMigrated}' : 'result'};` : action === 'apply' ? `const result=await controller.command('apply',${JSON.stringify(payload)},null,${JSON.stringify(target !== 'claude' && playStartup)});
       if(migrationStartupError)for(const row of result.results)row.startupError=row.startupError||migrationStartupError;
       return result;` : `return controller.command(${JSON.stringify(action)},${JSON.stringify(payload)},${JSON.stringify(startupSource)});`}
     }
@@ -883,7 +888,7 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     for(const page of electron.webContents.getAllWebContents()){
       if(page.isDestroyed()||(page.getType()!=='window'&&!(${JSON.stringify(target === 'antigravity')}&&page.getType()==='browserView')))continue;
       let url;try{url=new URL(page.getURL());}catch{continue;}
-      ${target === 'antigravity' ? "if(url.protocol!=='https:'||url.hostname!=='127.0.0.1')continue;" : (target === 'dsh' || target === 'dsh-next') ? "if(url.protocol!=='dsh-app:'||url.hostname!=='app'||url.pathname!=='/')continue;" : `if(url.protocol!=='app:'||url.hostname!=='localhost'||(${JSON.stringify(action)}!=='remove'&&url.pathname!=='/epitaxy'&&!url.pathname.startsWith('/epitaxy/')))continue;`}
+      ${target === 'antigravity' ? "if(url.protocol!=='https:'||url.hostname!=='127.0.0.1')continue;" : (target === 'dsh' || target === 'dsh-next') ? "if(url.protocol!=='dsh-app:'||url.hostname!=='app'||url.pathname!=='/')continue;" : `if(!((url.protocol==='app:'&&url.hostname==='localhost')||(${JSON.stringify(target === 'claude-macos')}&&url.origin==='https://claude.ai'))||((${JSON.stringify(action)}!=='remove'||url.protocol!=='app:')&&url.pathname!=='/epitaxy'&&!url.pathname.startsWith('/epitaxy/')))continue;`}
       if(dispatch&&globalThis[${dispatchKey}]!==dispatch)return {supported:true,results,cancelled:true};
       try{
         const result=await page.executeJavaScript(rendererSource(${JSON.stringify(action)},null));
@@ -896,4 +901,3 @@ export function buildClaudeMainSource(action, payload = null, startupSource = nu
     return {supported:true,results};
   })()`;
 }
-
