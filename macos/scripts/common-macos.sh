@@ -750,6 +750,25 @@ mark_state_stale() {
   ' "$STATE_PATH"
 }
 
+recorded_injector_pid_reused() {
+  local pid="$1" saved_start="$2" saved_injector="$3"
+  local actual saved_epoch actual_epoch command_line
+  saved_epoch="$(process_start_epoch "$saved_start")" || return 1
+  actual="$(process_started_at "$pid")" || return 1
+  actual_epoch="$(process_start_epoch "$actual")" || return 1
+  [ "$actual_epoch" -gt "$saved_epoch" ] || return 1
+
+  # A replacement watcher must not be mistaken for an unrelated process.
+  command_line="$(/bin/ps -ww -p "$pid" -o command= 2>/dev/null)" || return 1
+  case "$command_line" in
+    ''|*"$saved_injector"*|*"injector.mjs --watch"*) return 1 ;;
+  esac
+  /bin/launchctl list | /usr/bin/awk -v label="$INJECTOR_JOB_LABEL" '
+    $3 == label && $1 != "-" { running = 1 }
+    END { exit running ? 1 : 0 }
+  '
+}
+
 stop_recorded_injector() {
   [ -f "$STATE_PATH" ] || return 0
   local pid
@@ -808,8 +827,12 @@ stop_recorded_injector() {
     # The process may have exited between the initial kill -0 probe and the
     # identity check. A dead (or already reaped) recorded PID is safe to
     # forget; a live PID with mismatched identity is never signalled.
-    if ! /bin/kill -0 "$pid" 2>/dev/null || [ -z "$(/bin/ps -p "$pid" -o command= 2>/dev/null || true)" ]; then
+    if ! /bin/kill -0 "$pid" 2>/dev/null; then
       /bin/launchctl remove "$INJECTOR_JOB_LABEL" >/dev/null 2>&1 || true
+      return 0
+    fi
+    # The old watcher is gone. Never signal the new owner or unload its job.
+    if recorded_injector_pid_reused "$pid" "$saved_start" "$saved_injector"; then
       return 0
     fi
     printf 'Recorded injector PID %s is live but its identity does not match; refusing to signal it.\n' "$pid" >&2

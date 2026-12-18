@@ -7,6 +7,16 @@ process_started_at() {
   printf 'UTC:%s\n' "$started"
 }
 
+# Only canonical UTC records can prove ordering across timezone changes.
+# Round-trip the input because date also accepts partial or normalized dates.
+process_start_epoch() {
+  local parsed
+  parsed="$(LC_ALL=C /bin/date -ju -f 'UTC:%a %b %d %T %Y' "$1" '+%s UTC:%a %b %e %T %Y' 2>/dev/null)" || return 1
+  parsed="${parsed/  / }"
+  [ "${parsed#* }" = "$1" ] || return 1
+  printf '%s\n' "${parsed%% *}"
+}
+
 process_start_matches() {
   local pid="$1" expected="$2" actual
   [ -n "$expected" ] || return 1

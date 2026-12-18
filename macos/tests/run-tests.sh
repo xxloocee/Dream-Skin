@@ -404,8 +404,7 @@ UNTRUSTED_TEAM_ID="TEAM'ID"
 ' _ "$ROOT"
 
 run_signed_runtime_state_tests() {
-# A reused live PID must never be killed or treated as a successfully stopped
-# injector when its command identity does not match the recorded watcher.
+# A command mismatch with an invalid start time cannot prove PID reuse.
 STOP_HOME="$TMP/stop-home"
 STOP_STATE_ROOT="$STOP_HOME/Library/Application Support/CodexDreamSkinStudio"
 /bin/mkdir -p "$STOP_STATE_ROOT"
@@ -427,6 +426,25 @@ DUMMY_PID="$!"
   INJECTOR_JOB_LABEL="$3"
   if stop_recorded_injector 2>/dev/null; then exit 1; fi
   /bin/kill -0 "$2"
+' _ "$ROOT" "$DUMMY_PID" "$TEST_INJECTOR_JOB_LABEL"
+
+# Only a strictly newer, unrelated process can be left alone without
+# blocking the next operation. The stop helper must not rewrite state.
+/usr/bin/env HOME="$STOP_HOME" NODE="$NODE" /bin/bash -c '
+  . "$1/scripts/common-macos.sh"
+  INJECTOR_JOB_LABEL="$3"
+  same_start="$(process_started_at "$2")"
+  for start in "$same_start" "UTC:Sat Jan 1 00:00:00 2000"; do
+    /usr/bin/plutil -replace injectorStartedAt -string "$start" "$STATE_PATH"
+    /bin/cp "$STATE_PATH" "$STATE_PATH.original"
+    if [ "$start" != "$same_start" ]; then
+      stop_recorded_injector
+    elif stop_recorded_injector 2>/dev/null; then
+      exit 1
+    fi
+    /bin/kill -0 "$2"
+    /usr/bin/cmp -s "$STATE_PATH" "$STATE_PATH.original"
+  done
 ' _ "$ROOT" "$DUMMY_PID" "$TEST_INJECTOR_JOB_LABEL"
 
 # An incomplete live identity (even with a valid PID and port) must also fail
@@ -558,6 +576,12 @@ if /usr/bin/env HOME="$STOP_HOME" NODE="$NODE" /bin/bash -c '
   printf 'common stop unexpectedly accepted a near-prefix watcher port.\n' >&2
   exit 1
 fi
+# A newer watcher is still a watcher, even when its PID was reused.
+/usr/bin/env HOME="$STOP_HOME" NODE="$NODE" /bin/bash -c '
+  . "$1/scripts/common-macos.sh"
+  INJECTOR_JOB_LABEL="$3"
+  if recorded_injector_pid_reused "$2" "UTC:Sat Jan 1 00:00:00 2000" "$INJECTOR"; then exit 1; fi
+' _ "$ROOT" "$WATCH_PID" "$TEST_INJECTOR_JOB_LABEL"
 /bin/kill -0 "$WATCH_PID"
 /bin/kill -TERM "$WATCH_PID" 2>/dev/null || true
 wait "$WATCH_PID" 2>/dev/null || true
