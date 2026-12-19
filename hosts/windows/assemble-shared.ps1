@@ -14,7 +14,7 @@ $runtimeNode = (Resolve-Path -LiteralPath $NodeExecutable).Path
 $nodeLicense = Join-Path (Split-Path -Parent $runtimeNode) 'LICENSE'
 if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) { throw 'Node LICENSE must be beside node.exe.' }
 $runtime = (& $runtimeNode -p 'JSON.stringify({version:process.versions.node,platform:process.platform,arch:process.arch})') | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $runtime.platform -ne 'win32' -or $runtime.arch -ne 'x64' -or $runtime.version -notmatch '^22\.\d+\.\d+$' -or [version]$runtime.version -lt [version]'22.22.2') { throw 'Use Windows x64 Node >=22.22.2 <23.' }
+if ($LASTEXITCODE -ne 0 -or $runtime.platform -ne 'win32' -or $runtime.arch -ne 'x64' -or [version]$runtime.version -lt [version]'22.22.2') { throw 'Use Windows x64 Node >=22.22.2.' }
 $version = (Get-Content -LiteralPath (Join-Path $root 'windows\VERSION') -Raw).Trim()
 Push-Location $root
 try {

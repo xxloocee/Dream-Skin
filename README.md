@@ -112,7 +112,7 @@ Dream Skin 拥有现代化的可视化控制台，内置多套界面风格，支
 ## 从源码构建
 
 ### 环境要求
-- **所有平台**：Node.js 22.x
+- **所有平台**：Node.js 22.22.2 或更高版本
 - **Windows**：.NET SDK 8.0、WebView2 Runtime
 - **macOS**：Xcode Command Line Tools
 

@@ -12,6 +12,6 @@ The x64 host uses Microsoft.Web.WebView2 1.0.2903.40 and Newtonsoft.Json 13.0.3.
 
 WebView2 Evergreen Runtime and .NET Framework 4.8 are system prerequisites. Build reference assemblies are not delivered runtime dependencies.
 
-Bundled Node executables must satisfy `>=22.22.2 <23`. The Node license and bundled third-party terms accompany the executable, with the original license also retained under `Node.js/LICENSE`.
+Bundled Node executables must satisfy `>=22.22.2`. The Node license and bundled third-party terms accompany the executable, with the original license also retained under `Node.js/LICENSE`.
 
 Upstream runtime notices and all asset restrictions continue to apply. The project's MIT license does not license all bundled skin assets. These notices do not establish a complete redistribution rights review or a verified signed release.

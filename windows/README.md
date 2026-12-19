@@ -2,7 +2,7 @@
 
 唯一用户入口是 `DreamSkin.exe`。它使用 WPF/WebView2 承载共享 React UI，通过包内 Node 运行共享 core。安装版由 `packaging/CodexDreamSkinManager.iss` 创建快捷方式和 dreamskin 协议；便携版须完整解压后启动。
 
-源码构建：在仓库根目录安装 Node.js 22.22.2、.NET SDK 8，执行 `npm ci` 后运行 `build.ps1`。输出为 `build/DreamSkin`，本机构建命令不自动运行测试。
+源码构建：在仓库根目录安装 Node.js 22.22.2 或更高版本、.NET SDK 8，执行 `npm ci` 后运行 `build.ps1`。输出为 `build/DreamSkin`，本机构建命令不自动运行测试。
 
 Dream Skin 品牌迁移保留原安装目录和用户数据。安装器覆盖升级时处理原目录的新旧管理器入口；旧发布包仍使用 `CodexDreamSkinManager.exe`，新源码不会改变已下载的包。
 

@@ -6,7 +6,7 @@ Windows 的 WPF/WebView2 与 macOS 的 AppKit/WKWebView 加载相同的 `ui/mana
 ## 构建入口
 
 先在根目录执行 `npm ci`。Windows 运行 `build.ps1`（内部调用 `hosts/windows/assemble-shared.ps1`），macOS 运行 `bash macos/scripts/build-app.sh`（内部调用 `hosts/macos/assemble-shared.sh`）。
-Windows 需要 .NET SDK 8、Node 22.22.2 及其 LICENSE；macOS 需要 Swift/macOS SDK，构建时准备包内 Node。
+Windows 需要 .NET SDK 8、Node 22.22.2 或更高版本及其 LICENSE；macOS 需要 Swift/macOS SDK，构建时准备包内 Node。
 
 Windows 默认包位于 `build/DreamSkin`，启动根目录 `DreamSkin.exe`。
 macOS 默认包位于 `build/macos/Dream Skin.app`，直接打开应用。`build-dmg.sh` 将新应用装入 DMG。

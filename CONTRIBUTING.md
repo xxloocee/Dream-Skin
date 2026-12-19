@@ -4,7 +4,7 @@
 
 ## 开发环境与构建
 
-根目录执行 `npm ci`，使用 Node.js 22.22.2。Windows 安装 .NET SDK 8，运行时使用 WebView2 Evergreen；macOS 安装 Xcode Command Line Tools。
+根目录执行 `npm ci`，使用 Node.js 22.22.2 或更高版本。Windows 安装 .NET SDK 8，运行时使用 WebView2 Evergreen；macOS 安装 Xcode Command Line Tools。
 
 ```powershell
 .\build.ps1

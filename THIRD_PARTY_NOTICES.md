@@ -23,7 +23,7 @@ Codex Dream Skin 是非官方定制项目，与 OpenAI 不存在隶属、认可�
 
 ## Node.js
 
-正式发布包包含 [Node.js](https://nodejs.org/) 的 Windows x64 可执行文件，用于运行随包附带的 JavaScript 工具。GitHub Actions 当前固定使用 Node.js `22.22.2`；本地构建会复制 `build.ps1 -NodeExecutable` 指定的 Windows x64 Node.js `>=22.22.2 <23`。
+正式发布包包含 [Node.js](https://nodejs.org/) 的 Windows x64 可执行文件，用于运行随包附带的 JavaScript 工具。GitHub Actions 当前固定使用 Node.js `22.22.2`；本地构建会复制 `build.ps1 -NodeExecutable` 指定的 Windows x64 Node.js `>=22.22.2`。
 
 macOS 发布包同样包含 Node.js `22.22.2`，从官方 darwin-arm64 和 darwin-x64 压缩包经固定 SHA-256 校验后合成为 Universal 可执行文件，并由本项目作临时签名。其许可证位于应用的 `Contents/Resources/runtime/node/LICENSE` 和 `Contents/Resources/macos/runtime/node/LICENSE`，安装后随引擎保留，不使用 Codex 内部的 Node.js。
 

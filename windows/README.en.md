@@ -10,7 +10,7 @@ User themes and runtime state are under `%LOCALAPPDATA%/CodexDreamSkin`; languag
 
 ## Build from source
 
-Install Node.js 22.22.2 with its LICENSE and .NET SDK 8, then run from the repository root:
+Install Node.js 22.22.2 or later with its LICENSE and .NET SDK 8, then run from the repository root:
 
 ```powershell
 npm ci

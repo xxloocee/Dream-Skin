@@ -2,7 +2,7 @@
 
 唯一用户入口是 `Dream Skin.app`，使用 AppKit/WKWebView 承载与 Windows 相同的 React UI，并运行包内 Node/core。菜单栏提供窗口与页面导航，不再维护第二套主题界面或 SwiftBar 插件。
 
-需要 macOS 13+。源码构建需要 Node.js 22.22.2、Swift/macOS SDK，在仓库根目录执行：
+需要 macOS 13+。源码构建需要 Node.js 22.22.2 或更高版本、Swift/macOS SDK，在仓库根目录执行：
 
 ```bash
 npm ci
