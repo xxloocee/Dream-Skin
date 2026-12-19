@@ -194,17 +194,6 @@ transaction() {
 if transaction; then :; else
   if [ "$APPLY_STARTED" = true ]; then
     RENDERED=false
-    RUNTIME_COMMAND=true
-    PAUSED_COMMITTED=null; REMOVED=null
-    if /bin/bash "$SCRIPT_DIR/pause-dream-skin-macos.sh" --lock-token "$TOKEN" >/dev/null; then
-      failed_probe="$(probe)" || failed_probe=""
-      if [ -n "$failed_probe" ] && [ "$(field "$failed_probe" paused)" = true ]; then
-        PAUSED_COMMITTED=true
-        if [ -n "$(field "$failed_probe" runtimeSessionId)" ]; then
-          if "$NODE" "$INJECTOR" --verify-removed --port "$(field "$failed_probe" port)" --timeout-ms 8000 >/dev/null; then REMOVED=true; fi
-        elif [ "$(field "$failed_probe" processRunning)" = false ]; then UNAVAILABLE=true; fi
-      fi
-    fi
   fi
   result
 fi

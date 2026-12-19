@@ -252,17 +252,7 @@ try {
   # claim that no theme was saved or that a restart succeeded.
   if ($applyStarted -and $null -ne $lock) {
     $effects.rendererApplied = $false
-    $effects.pausedCommitted = $null; $effects.rendererRemoved = $null
-    try {
-      $null = Set-DreamSkinPaused -Paused $true -StateRoot $StateRoot
-      $effects.pausedCommitted = [bool](Test-DreamSkinPaused -StateRoot $StateRoot)
-      $removal = Invoke-DreamSkinLiveRemove -StateRoot $StateRoot
-      if ($removal.Removed) { $effects.rendererRemoved = $true }
-      else {
-        $failedProbe = Get-ManagerPlatformProbe
-        $rendererUnavailable = -not [bool]$failedProbe.processRunning -and -not $failedProbe.runtimeSessionId
-      }
-    } catch {}
+    # Report the failed apply without pausing or removing the active skin.
   }
   [ordered]@{ effects = $effects; rendererUnavailable = $rendererUnavailable; committedRevision = $committedRevision; verifiedRendererRevision = $null; runtimeSessionId = $null } | ConvertTo-Json -Compress
 } finally {

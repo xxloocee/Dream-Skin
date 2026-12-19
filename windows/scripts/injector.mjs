@@ -15,7 +15,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { format } from "node:util";
-import { execFile } from "node:child_process";
 
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -638,9 +637,6 @@ async function runOneShot(options) {
     loadedPayload = (["once", "apply-live", "verify", "verify-live"].includes(options.mode) || options.reload)
       ? await loadPayload(options.themeDir) : null;
   } catch (error) {
-    if (["once", "apply-live"].includes(options.mode) || options.reload) {
-      await Promise.all(connected.map(({ session }) => removeFromSession(session)));
-    }
     if (operationToken) {
       await Promise.all(connected.map(({ session }) => presentOperationUi(
         session, operationToken, "error", "皮肤准备失败",
@@ -708,7 +704,6 @@ async function runOneShot(options) {
             )
             : await verifySession(session, target.id);
         results.push({ targetId: target.id, markers: probe.markers, result: verified, ...(opacity ? { opacity } : {}) });
-        if ((["once", "apply-live"].includes(options.mode) || options.reload) && verified?.pass !== true) await removeFromSession(session);
         if (operationToken) {
           const passed = removedMode ? verified === true : verified?.pass;
           await presentOperationUi(
@@ -728,10 +723,6 @@ async function runOneShot(options) {
           screenshotCaptured = true;
         }
       } catch (error) {
-        if (["once", "apply-live"].includes(options.mode) || options.reload) {
-          try { await removeFromSession(session); }
-          catch (cleanupError) { error = new AggregateError([error, cleanupError], "Theme application and native panel cleanup both failed."); }
-        }
         if (operationToken) {
           await presentOperationUi(
             session,
@@ -757,27 +748,6 @@ async function runOneShot(options) {
   if (failed) process.exitCode = 2;
 }
 
-async function watchFailurePlatformCall(action, options, owner) {
-  const executable = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "platform-theme.ps1"),
-    "-Action", action, "-SkillRoot", root, "-StateRoot", path.dirname(options.pauseFile), "-WatcherPid", String(process.pid)];
-  if (owner) args.push("-FailureOwner", Buffer.from(JSON.stringify(owner)).toString("base64"));
-  const output = await new Promise((resolve, reject) => {
-    execFile(executable, args, { windowsHide: true, timeout: 30000 }, (error, stdout) => error ? reject(error) : resolve(stdout));
-  });
-  return JSON.parse(output);
-}
-
-export async function clearFailedWatchAttempt(lifecycle, epoch, owner, clear) {
-  if (!owner || lifecycle.stopping || lifecycle.epoch !== epoch) return false;
-  lifecycle.transition(lifecycle.mode, { invalidate: true });
-  const cleanupEpoch = lifecycle.epoch;
-  await lifecycle.waitForTargetSetups();
-  if (lifecycle.stopping || lifecycle.epoch !== cleanupEpoch) return false;
-  const result = await clear(owner);
-  return result.accepted === true && !lifecycle.stopping && lifecycle.epoch === cleanupEpoch;
-}
-
 async function runWatch(options) {
   let identityAnchor = await connectBrowserIdentityAnchor(options.port, options.browserId);
   const lifecycle = new WatcherLifecycle();
@@ -793,42 +763,17 @@ async function runWatch(options) {
   let lastIdentityReconnectLogAt = 0;
   let loadedPayload = null;
   let paused = false;
-  let pendingRecovery = null;
-  const captureFailureOwner = async () => {
-    try { return (await watchFailurePlatformCall("CaptureFailureOwner", options)).owner; }
-    catch (error) {
-      if (Date.now() - lastThemeErrorLogAt >= 30000) {
-        diagnostics.error(`[dream-skin] watcher ownership not ready: ${error.message}`);
-        lastThemeErrorLogAt = Date.now();
-      }
-      return null;
+  const updateRetries = new Map();
+  const scheduleUpdateRetry = (id, error) => {
+    const previous = updateRetries.get(id) ?? { failures: 0, lastLogAt: 0 };
+    const failures = previous.failures + 1;
+    const delayMs = Math.min(30000, 1200 * (2 ** Math.min(failures - 1, 4)));
+    const now = Date.now();
+    if (failures === 1 || now - previous.lastLogAt >= 30000) {
+      diagnostics.error(`[dream-skin] live theme update failed for ${id}: ${error.message}; keeping the current skin and retrying in ${delayMs}ms`);
+      previous.lastLogAt = now;
     }
-  };
-  const showNativePanel = async (epoch, owner, retry = false) => {
-    if (!owner || lifecycle.stopping || lifecycle.epoch !== epoch || (pendingRecovery && !retry)) return false;
-    const recovery = pendingRecovery ?? { owner, epoch };
-    pendingRecovery = recovery;
-    let accepted = false;
-    try {
-      // Invalidate before waiting: unregistered targets must finish (and revoke
-      // their early scripts) before the native, publication-locked removal.
-      accepted = await clearFailedWatchAttempt(lifecycle, epoch, owner,
-        expected => watchFailurePlatformCall("ClearFailedTheme", options, expected));
-    } catch (error) {
-      diagnostics.error(`[dream-skin] native panel recovery deferred: ${error.message}`);
-    }
-    recovery.epoch = lifecycle.epoch;
-    if (!accepted || pendingRecovery !== recovery) return false;
-    paused = true;
-    loadedPayload = null;
-    lifecycle.transition("paused");
-    await Promise.allSettled([...sessions.entries()].map(async ([id, session]) => {
-      await removeEarlyPayload(session, earlyScripts.get(id));
-      earlyScripts.delete(id);
-      fallbackTargets.delete(id);
-    }));
-    if (pendingRecovery === recovery) pendingRecovery = null;
-    return true;
+    updateRetries.set(id, { failures, lastLogAt: previous.lastLogAt, until: now + delayMs });
   };
   const stop = () => { lifecycle.transition("stopping"); };
   const rejectTarget = (target, baseDelayMs, error = null) => {
@@ -845,27 +790,21 @@ async function runWatch(options) {
   const attachLoadFallback = (id, target, session) => {
     if (fallbackListeners.has(session)) return;
     fallbackListeners.add(session);
-    let lastReinjectErrorLogAt = 0;
     session.on("Page.loadEventFired", () => {
-      if (lifecycle.stopping || pendingRecovery || !lifecycle.owns(id, session)) return;
+      if (lifecycle.stopping || !lifecycle.owns(id, session)) return;
       if (!fallbackTargets.get(id) && !loadedPayload?.mediaFilePath) return;
       const fallbackEpoch = lifecycle.epoch;
       const fallbackPayload = loadedPayload;
-      const fallbackOwner = fallbackPayload?.watchFailureOwner;
       setTimeout(() => {
-        if (!lifecycle.canMutate(fallbackEpoch) || pendingRecovery || !lifecycle.owns(id, session)) return;
+        if (!lifecycle.canMutate(fallbackEpoch) || !lifecycle.owns(id, session)) return;
         lifecycle.beginTargetSetup();
         const operation = paused
           ? removeFromSession(session)
           : (fallbackTargets.get(id) || fallbackPayload.theme?.artMetadata?.video)
             ? applyLoadedToSession(session, fallbackPayload)
             : bindMediaFileToSession(session, fallbackPayload);
-        operation.finally(() => lifecycle.finishTargetSetup()).catch(async (error) => {
-          if (!session.closed && lifecycle.owns(id, session) && !paused) await showNativePanel(fallbackEpoch, fallbackOwner);
-          if (Date.now() - lastReinjectErrorLogAt >= 30000) {
-            diagnostics.error(`[dream-skin] reinject failed for ${target.id}: ${error.message}`);
-            lastReinjectErrorLogAt = Date.now();
-          }
+        operation.finally(() => lifecycle.finishTargetSetup()).catch((error) => {
+          if (!session.closed && lifecycle.owns(id, session) && !paused) scheduleUpdateRetry(id, error);
         });
       }, 250);
     });
@@ -954,32 +893,9 @@ async function runWatch(options) {
         continue;
       }
 
-      if (pendingRecovery) {
-        const recovery = pendingRecovery;
-        const currentOwner = await captureFailureOwner();
-        if (currentOwner && JSON.stringify(currentOwner) !== JSON.stringify(recovery.owner)) {
-          try { await lifecycle.waitForTargetSetups(); }
-          catch {
-            await new Promise(resolve => setTimeout(resolve, 1200));
-            continue;
-          }
-          // A replacement publication owns its own failures. Never transfer an
-          // old failure to a newly captured owner, even for identical bytes.
-          pendingRecovery = null;
-          loadedPayload = null;
-          lastStrongThemeAuditAt = 0;
-        } else if (currentOwner) {
-          await showNativePanel(recovery.epoch, recovery.owner, true);
-        }
-        if (pendingRecovery) {
-          await new Promise(resolve => setTimeout(resolve, 1200));
-          continue;
-        }
-      }
       let nextPaused = await fileExists(options.pauseFile);
       let nextPayload = loadedPayload;
       const auditEpoch = lifecycle.epoch;
-      let auditOwner = loadedPayload?.watchFailureOwner;
       if (!nextPaused) {
         try {
           const now = Date.now();
@@ -992,40 +908,23 @@ async function runWatch(options) {
             }
           }
           if (shouldAudit) {
-            auditOwner = await captureFailureOwner();
-            if (!auditOwner) {
-              // Startup may not have published this watcher's identity yet.
-              // Retry on the normal poll without adopting unowned payload work.
-              await new Promise(resolve => setTimeout(resolve, 1200));
-              continue;
-            }
             const candidateTheme = await loadTheme(options.themeDir);
             lastStrongThemeAuditAt = now;
-            if (!loadedPayload || candidateTheme.fingerprint !== loadedPayload.fingerprint ||
-              JSON.stringify(auditOwner) !== JSON.stringify(loadedPayload.watchFailureOwner)) {
+            if (!loadedPayload || candidateTheme.fingerprint !== loadedPayload.fingerprint) {
               nextPayload = await loadPayload(options.themeDir, candidateTheme);
             } else {
               loadedPayload.sourceStamp = candidateTheme.sourceStamp;
             }
-            nextPayload.watchFailureOwner = auditOwner;
           }
         } catch (error) {
-          if (await showNativePanel(auditEpoch, auditOwner)) {
-            nextPaused = true;
-            nextPayload = null;
-          } else {
-            await new Promise(resolve => setTimeout(resolve, 1200));
-            continue;
-          }
           if (Date.now() - lastThemeErrorLogAt >= 30000) {
-            diagnostics.error(`[dream-skin] theme update rejected: ${error.message}; showing the native panel`);
+            diagnostics.error(`[dream-skin] theme update rejected: ${error.message}; keeping the current skin`);
             lastThemeErrorLogAt = Date.now();
           }
+          nextPayload = loadedPayload;
         }
       }
-      // A load-event failure may have invalidated this audit while it awaited
-      // disk or native ownership. The next poll observes that recovery first.
-      if (!lifecycle.canMutate(auditEpoch) || pendingRecovery) {
+      if (!lifecycle.canMutate(auditEpoch)) {
         await new Promise(resolve => setTimeout(resolve, 1200));
         continue;
       }
@@ -1034,18 +933,21 @@ async function runWatch(options) {
       const opacityOnly = payloadChanged && !pauseChanged && loadedPayload?.theme?.artMetadata?.video &&
         nextPayload?.theme?.artMetadata?.video && /^[a-f0-9]{64}$/.test(nextPayload.theme.opacityUpdateKey ?? "") &&
         nextPayload.theme.opacityUpdateKey === loadedPayload.theme.opacityUpdateKey;
+      const retryUpdateIds = new Set([...updateRetries]
+        .filter(([, retry]) => retry.until <= Date.now())
+        .map(([id]) => id));
       loadedPayload = nextPayload;
       paused = nextPaused;
       lifecycle.transition(paused ? "paused" : "full", { invalidate: payloadChanged });
 
-      if (pauseChanged || payloadChanged) {
+      if (pauseChanged || payloadChanged || retryUpdateIds.size > 0) {
         const applyEpoch = lifecycle.epoch;
         const applyPayload = loadedPayload;
-        const applyOwner = applyPayload?.watchFailureOwner;
         const acceptedSessions = [...sessions.entries()].filter(([id, session]) =>
-          !session.closed && lifecycle.owns(id, session));
+          !session.closed && lifecycle.owns(id, session) &&
+          (pauseChanged || payloadChanged || retryUpdateIds.has(id)));
         for (const [id, session] of acceptedSessions) {
-          if (!lifecycle.canMutate(applyEpoch) || pendingRecovery) break;
+          if (!lifecycle.canMutate(applyEpoch)) break;
           if (session.closed || !lifecycle.owns(id, session)) continue;
           lifecycle.beginTargetSetup();
           let updatePending = true;
@@ -1084,24 +986,17 @@ async function runWatch(options) {
               if (nextEarlyScript) earlyScripts.set(id, nextEarlyScript);
               else earlyScripts.delete(id);
               await removeEarlyPayload(session, previousEarlyScript);
-              if (!lifecycle.canMutate(applyEpoch) || pendingRecovery) break;
+              if (!lifecycle.canMutate(applyEpoch)) break;
               if (!lifecycle.canMutate(applyEpoch) || session.closed || !lifecycle.owns(id, session)) continue;
               await applyLoadedToSession(session, applyPayload, { opacityOnly: Boolean(opacityOnly) });
-              if (!lifecycle.canMutate(applyEpoch) || pendingRecovery) break;
+              if (!lifecycle.canMutate(applyEpoch)) break;
               if (!session.closed && lifecycle.owns(id, session) && applyPayload.mediaFilePath) attachLoadFallback(id, { id }, session);
             }
+            updateRetries.delete(id);
           } catch (error) {
             if (!lifecycle.canMutate(applyEpoch) || session.closed || !lifecycle.owns(id, session)) continue;
-            diagnostics.error(`[dream-skin] live theme update failed for ${id}: ${error.message}`);
             finishUpdate();
-            if (!await showNativePanel(applyEpoch, applyOwner)) break;
-            await removeEarlyPayload(session, earlyScripts.get(id));
-            earlyScripts.delete(id);
-            fallbackTargets.delete(id);
-            fallbackListeners.delete(session);
-            session.close();
-            sessions.delete(id);
-            break;
+            scheduleUpdateRetry(id, error);
           } finally {
             finishUpdate();
           }
@@ -1124,17 +1019,15 @@ async function runWatch(options) {
       }
 
       for (const target of targets) {
-        if (lifecycle.stopping || identityAnchor.closed || pendingRecovery) break;
+        if (lifecycle.stopping || identityAnchor.closed) break;
         if (sessions.has(target.id)) continue;
         if ((targetFailures.get(target.id)?.until ?? 0) > Date.now()) continue;
         let session;
         let earlyScriptId = null;
         let applyingTheme = false;
-        let recoverTheme = false;
         const setupEpoch = lifecycle.epoch;
         const setupPayload = loadedPayload;
         const setupPaused = paused;
-        const setupOwner = setupPayload?.watchFailureOwner;
         const setupCurrent = () => lifecycle.canMutate(setupEpoch) && !identityAnchor.closed && !session?.closed;
         const assertSetupCurrent = () => {
           if (!setupCurrent()) throw new Error("Renderer setup was cancelled");
@@ -1196,7 +1089,6 @@ async function runWatch(options) {
           targetFailures.delete(target.id);
           diagnostics.log(`[dream-skin] injected target ${target.id}`);
         } catch (error) {
-          recoverTheme = applyingTheme && setupCurrent() && !(error instanceof CdpIdentityMismatchError);
           await removeEarlyPayload(session, earlyScriptId);
           fallbackTargets.delete(target.id);
           if (session) fallbackListeners.delete(session);
@@ -1207,8 +1099,6 @@ async function runWatch(options) {
         } finally {
           lifecycle.finishTargetSetup();
         }
-        // Finish our own setup first; recovery waits for all remaining setups.
-        if (recoverTheme) await showNativePanel(setupEpoch, setupOwner);
       }
       await new Promise((resolve) => setTimeout(resolve, 1200));
     }

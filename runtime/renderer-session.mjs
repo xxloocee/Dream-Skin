@@ -470,7 +470,9 @@ export async function applyLoadedToSession(session, loadedPayload, { opacityOnly
       return result;
     }
   }
-  if (opacityOnly) throw new Error("The current video cannot be updated in place; no video reload or Codex restart was attempted.");
+  // An in-place opacity update is an optimization. If the current renderer no
+  // longer has a compatible video state, reapply this payload in the same
+  // session instead of abandoning the refresh or restarting Codex.
   if (loadedPayload.theme?.artMetadata?.video) await probeVideoDecode(session, loadedPayload.mediaFilePath);
   await session.evaluate(loadedPayload.payload);
   await bindMediaFileToSession(session, loadedPayload);

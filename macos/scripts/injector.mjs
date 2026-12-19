@@ -589,52 +589,6 @@ function isFreshBusyOperation(operation) {
   return ageSeconds >= -5 && ageSeconds <= maxAgeSeconds;
 }
 
-async function persistNativePanelState(options, isCurrent, cleanup) {
-  if (!isCurrent()) return false;
-  if (!options.operationState) { await cleanup(); return isCurrent(); }
-  const directory = path.dirname(options.operationState);
-  const lock = path.join(directory, ".operation-state.lock");
-  for (let attempt = 0; ; attempt++) {
-    const operation = await readOperationState(options.operationState);
-    if (isFreshBusyOperation(operation) || !isCurrent(operation)) return false;
-    try { await fs.mkdir(lock, { mode: 0o700 }); break; }
-    catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      if (attempt === 49) throw new Error("Native panel state could not acquire the operation-state write lock.");
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-  }
-  const file = path.join(directory, "state.json");
-  const temporary = `${file}.${process.pid}.native.tmp`;
-  try {
-    // Native publication must not reclaim this lock during a long CDP cleanup.
-    await fs.writeFile(path.join(lock, "owner"), String(process.pid), { mode: 0o600 });
-    // Serialize with native operation publication, without taking over its
-    // applying/pausing transaction or its control ACK.
-    const operation = await readOperationState(options.operationState);
-    if (isFreshBusyOperation(operation) || !isCurrent(operation)) return false;
-    const state = JSON.parse(await fs.readFile(file, "utf8"));
-    if (state.injectorPid !== process.pid || state.port !== options.port ||
-        state.injectorPath !== scriptPath || state.nodePath !== process.execPath || !isCurrent()) return false;
-    await cleanup();
-    if (!isCurrent()) return false;
-    state.session = "paused";
-    state.injectorMode = "control";
-    state.pausedAt = state.updatedAt = new Date().toISOString();
-    delete state.appliedThemeId;
-    delete state.appliedThemeName;
-    delete state.verifiedAt;
-    await fs.writeFile(temporary, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-    if (!isCurrent()) return false;
-    await fs.rename(temporary, file);
-    return true;
-  } finally {
-    await fs.rm(temporary, { force: true });
-    await fs.rm(path.join(lock, "owner"), { force: true });
-    await fs.rmdir(lock);
-  }
-}
-
 async function watchOperationState(statePath, onState) {
   if (!statePath) return () => {};
   const directory = path.dirname(statePath);
@@ -854,9 +808,6 @@ async function runWatch(options) {
         catch (error) {
           if (!lifecycle.owns(id, session) || lifecycle.epoch !== failureEpoch || applyGeneration !== failureGeneration) return;
           await bestEffortOperationUi(session, "update", record.operationToken, "error", "应用失败，未通过显示校验");
-          if (!await showNativePanel(failureEpoch, failureGeneration)) return;
-          await removeEarly(record);
-          session.close(); sessions.delete(id);
           console.error(`[dream-skin] inject failed for ${id}: ${error.message}`);
         } finally { finishTargetSetup(); }
       }).finally(() => {
@@ -880,56 +831,18 @@ async function runWatch(options) {
     sessions.clear();
   };
 
-  const showNativePanel = async (expectedEpoch = lifecycle.epoch, expectedGeneration = applyGeneration) => {
-    const acceptsFailure = () => !lifecycle.stopping && lifecycle.epoch === expectedEpoch && applyGeneration === expectedGeneration &&
-      !(activeOperation && isFreshBusyOperation(activeOperation));
-    if (!acceptsFailure()) return false;
-    let cleanupOperation = null;
-    if (options.operationState) {
-      const operation = await readOperationState(options.operationState);
-      // Native publication may precede the filesystem watch callback. An old
-      // rejection cannot remove an apply that is already running or succeeded.
-      if (isFreshBusyOperation(operation) || operation.status === "success" && operation.token !== observedOperationToken || !acceptsFailure()) return false;
-      cleanupOperation = operation;
-    }
-    const cleanupEpoch = lifecycle.transition("control", { invalidate: true });
-    const isCurrent = operation => lifecycle.controlOnly && lifecycle.epoch === cleanupEpoch && applyGeneration === expectedGeneration &&
-      !(activeOperation && isFreshBusyOperation(activeOperation)) &&
-      (!operation || operation.token === cleanupOperation?.token && operation.status === cleanupOperation?.status);
-    return persistNativePanelState(options, isCurrent, async () => {
-      desiredPayload = null;
-      desiredOpacityOnly = false;
-      const cleanupResults = await Promise.allSettled([...sessions.values()].map(async record => {
-        if (!isCurrent()) return;
-        try { await invalidateEarly(record, { strict: true }); }
-        finally { if (!record.session.closed && isCurrent()) await removeFromSession(record.session); }
-      }));
-      // Keep publication locked until every started CDP cleanup has finished,
-      // including when another window already rejected its cleanup.
-      const failedCleanup = cleanupResults.find(result => result.status === "rejected");
-      if (failedCleanup) throw failedCleanup.reason;
-    });
-  };
-
   const restoreAfterAbortedPause = async (operation) => {
     if (lifecycle.stopping) return;
-    await showNativePanel();
+    if (lifecycle.controlOnly) lifecycle.transition("full", { invalidate: true });
     wakeControlLoop();
   };
 
   const refreshPayload = async () => {
     if (lifecycle.stopping) return;
     const refreshEpoch = lifecycle.epoch;
-    const refreshGeneration = applyGeneration;
     await waitForTargetSetups(options.timeoutMs);
     if (lifecycle.stopping || lifecycle.epoch !== refreshEpoch) return;
-    let next;
-    try {
-      next = await loadPayload(options.themeDir);
-    } catch (error) {
-      await showNativePanel(refreshEpoch, refreshGeneration);
-      throw error;
-    }
+    const next = await loadPayload(options.themeDir);
     const desiredChanged = next.revision !== desiredPayload?.revision;
     if (desiredChanged) {
       desiredOpacityOnly = desiredPayload?.theme?.artMetadata?.video === true && next.theme?.artMetadata?.video === true &&
@@ -1002,8 +915,7 @@ async function runWatch(options) {
       }
     }
     if (failures) {
-      await showNativePanel(refreshEpoch, refreshGeneration);
-      throw new Error(`Theme refresh failed for ${failures} renderer(s); showing the native panel`);
+      throw new Error(`Theme refresh failed for ${failures} renderer(s); keeping the current skin`);
     }
     current = next;
     if (!lifecycle.canMutate(refreshEpoch)) return;
@@ -1070,7 +982,6 @@ async function runWatch(options) {
           operation.message || (state === "error" ? "操作失败，请重试" : "操作已完成"),
         );
       }));
-      if (operation.status === "failed" && !activeOperation) await showNativePanel();
       if (operation.status === "success" && !activeOperation && lifecycle.controlOnly) {
         // A successful explicit hot apply has already verified this publication.
         // A short apply can finish before the filesystem watcher samples applying.
@@ -1230,9 +1141,8 @@ async function runWatch(options) {
               const operation = (record.needsLoadFallback || payload.theme?.artMetadata?.video)
                 ? applyLoadedToSession(session, payload)
                 : bindMediaFileToSession(session, payload);
-              operation.catch(async (error) => {
-                await showNativePanel(fallbackEpoch, fallbackGeneration);
-                console.error(`[dream-skin] fallback reinject failed: ${error.message}`);
+              operation.catch((error) => {
+                console.error(`[dream-skin] fallback reinject failed for ${target.id}; keeping the current skin: ${error.message}`);
               });
             }, 0);
           });
@@ -1419,9 +1329,6 @@ async function runWatch(options) {
               session.close();
               if (sessions.get(target.id) === record) sessions.delete(target.id);
               continue;
-            }
-            if (!(lifecycle.controlOnly && activeOperation?.status === "applying")) {
-              await showNativePanel(connectionEpoch, connectionGeneration);
             }
             await removeEarly(record);
           }

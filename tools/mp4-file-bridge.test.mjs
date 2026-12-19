@@ -140,8 +140,11 @@ try {
     assert.ok(calls[0].includes("updateVideoOpacity"));
     assert.equal(calls.includes(loaded.payload), false);
     let rejectedCalls = 0;
-    await assert.rejects(applyLoadedToSession({ ...session, async evaluate() { rejectedCalls += 1; return false; } }, loaded, { opacityOnly: true }), /no video reload/);
-    assert.equal(rejectedCalls, 1, "An incompatible runtime must not fall back to full injection");
+    await assert.rejects(applyLoadedToSession({ ...session,
+      async evaluate() { rejectedCalls += 1; return false; },
+      async send() { throw new Error("full-apply fallback requested"); },
+    }, loaded, { opacityOnly: true }), /full-apply fallback requested/);
+    assert.equal(rejectedCalls, 1, "An incompatible in-place update must fall back to a full apply in the same session");
     let revisionSequence = 1;
     const shellPayload = value => ({ ...loaded, revision: (revisionSequence++).toString(16).padStart(20, "0"),
       theme: { ...loaded.theme, art: { ...loaded.theme.art,
@@ -202,7 +205,7 @@ try {
       bubbleOpacity: Number(beforeFailure.bubble), surfaceOpacity: Number(beforeFailure.surface) });
     const callsBeforeInvalidBaseline = opacityCalls.length;
     styles.set("--ds-bubble-opacity", "not-a-number");
-    await assert.rejects(applyLoadedToSession(session, loaded, { opacityOnly: true }), /no video reload/);
+    await assert.rejects(applyLoadedToSession(session, loaded, { opacityOnly: true }), /Opacity refresh must not decode or bind video files/);
     assert.equal(opacityCalls.length, callsBeforeInvalidBaseline, "A non-rollbackable baseline must fail before mutation.");
     styles.set("--ds-bubble-opacity", beforeFailure.bubble);
     forcedAlpha = null; lightDarkSupported = false;

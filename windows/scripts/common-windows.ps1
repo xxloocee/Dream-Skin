@@ -771,8 +771,9 @@ function ConvertTo-DreamSkinCodexInstall {
     $applications = @($Manifest.Package.Applications.Application | Where-Object {
       "$($_.Executable)".Replace('/', '\') -ieq 'app\ChatGPT.exe'
     })
-    if ($applications.Count -ne 1) { return $null }
-    $applicationId = "$($applications[0].Id)"
+    $mainApplications = @($applications | Where-Object { "$($_.Id)" -ceq 'App' })
+    if ($mainApplications.Count -ne 1) { return $null }
+    $applicationId = "$($mainApplications[0].Id)"
   } catch {
     return $null
   }

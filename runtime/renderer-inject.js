@@ -662,13 +662,11 @@
     if (keys.length !== fields.length || keys.some((key) => !fields.includes(key))) return false;
     const state = window[STATE_KEY];
     const root = document.documentElement;
-    if (window[DISABLED_KEY] || videoDisposed || videoFailure || !root || root.getAttribute("data-dream-skin") !== "active" ||
+    // Opacity updates only change skin CSS variables and renderer metadata;
+    // they do not touch the video element. Do not reject them just because a
+    // hidden, paused, or not-yet-decoded video has no current frame.
+    if (window[DISABLED_KEY] || videoDisposed || !root || root.getAttribute("data-dream-skin") !== "active" ||
         state?.installToken !== installToken || state.mediaType !== "video" || artMediaType !== "video" ||
-        !videoLayer || state.videoLayer !== videoLayer || videoLayer.error || state.videoError ||
-        videoLayer.parentElement !== document.body || videoLayer.isConnected === false ||
-        document.getElementById("codex-dream-skin-video") !== videoLayer ||
-        typeof artUrl !== "string" || !artUrl.startsWith("blob:") || state.artUrl !== artUrl ||
-        videoLayer.src !== artUrl || !(videoLayer.readyState >= 1) || !(videoLayer.videoWidth > 0 && videoLayer.videoHeight > 0) ||
         typeof request.themeId !== "string" || request.themeId !== (THEME.id || "custom") || request.themeId !== state.themeId ||
         !OPACITY_UPDATE_KEY || request.opacityUpdateKey !== OPACITY_UPDATE_KEY || state.opacityUpdateKey !== OPACITY_UPDATE_KEY ||
         typeof request.revision !== "string" || !/^[a-f0-9]{20}$/.test(request.revision) ||
