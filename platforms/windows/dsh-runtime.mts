@@ -28,7 +28,7 @@ export class WindowsDshRuntime extends WindowsElectronRuntime {
   private async prepare(): Promise<boolean> {
     // Leave room for the existing startup configuration and apply evaluations
     // within the manager client's one-minute request deadline.
-    this.readinessDeadline = Date.now() + 35000;
+    this.readinessDeadline = Date.now() + (this.dshTarget === "antigravity" ? 50000 : 35000);
     const connection = await this.beforeDeadline(super.connect());
     if (!connection) return false;
     if (!connection.diagnostics.some(item => [`${this.dshPrefix}_NOT_RUNNING`, `${this.dshPrefix}_DEBUGGER_REQUIRED`, `${this.dshPrefix}_DEBUGGER_UNVERIFIED`].includes(item.code))) {

@@ -12,9 +12,11 @@ async function inspect(target, url, frames = []) {
     isDestroyed: () => false,
     executeJavaScript: source => vm.runInNewContext(source, {
       location: new URL(url), window,
+      matchMedia: () => ({ matches: false }),
       getComputedStyle: frame => ({ visibility: frame.visibility }),
       document: {
-        querySelector: selector => ["main.dframe-content", "aside.dframe-sidebar", ".dframe-root"].includes(selector),
+        body: { matches: () => false },
+        querySelector: selector => ["#root .agy-shell", "main.dframe-content", "aside.dframe-sidebar", ".dframe-root"].includes(selector),
         querySelectorAll: () => frames,
       },
     }),
@@ -35,4 +37,12 @@ test("Mac recognizes the desktop Code page with its hidden blank frame", async (
   assert.equal(await inspect("claude", url), undefined);
   assert.equal(await inspect("claude", "app://localhost/epitaxy"), "removed");
   assert.equal(await inspect("claude", "app://localhost/epitaxy", [frame]), "unavailable");
+});
+
+test("AntiGravity accepts its HTTP loopback page and stays restricted to loopback", async () => {
+  assert.equal(await inspect("antigravity", "http://127.0.0.1:61539/c/session"), "removed");
+  assert.equal(await inspect("antigravity", "https://127.0.0.1:61539/c/session"), "removed");
+  assert.equal(await inspect("antigravity", "http://localhost:61539/c/session"), undefined);
+  assert.equal(await inspect("antigravity", "http://192.168.1.10:61539/c/session"), undefined);
+  assert.equal(await inspect("antigravity", "file:///app/index.html"), undefined);
 });
