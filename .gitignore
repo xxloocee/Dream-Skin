@@ -3,7 +3,8 @@
 /.codegraph/
 /.codex/
 /.claude/
-/.agents/
+/.agents/*
+!/.agents/skills/
 /.dependencies/
 
 # Build and test output
