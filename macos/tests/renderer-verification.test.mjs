@@ -91,6 +91,8 @@ function makeDomFixture({
       version: SKIN_VERSION,
       themeId: "fixture-theme",
       revision: "fixture-revision",
+      mediaType: "image",
+      imageReady: true,
       styleMode: "style",
       styleNode,
       scope,
@@ -199,7 +201,7 @@ test("watcher verification defers a hidden renderer after one sample without pas
   dom.document.hidden = true;
   const session = makeSession({ dom });
   const result = await waitForVerifiedSession(
-    session, 10000, "fixture-theme", "fixture-revision", 1, true,
+    session, 10000, "fixture-theme", "fixture-revision", 1, true, true,
   );
   assert.equal(result.pass, false);
   assert.equal(result.checks.documentVisible, false);
@@ -219,7 +221,7 @@ test("explicit verification keeps retrying a hidden renderer until it is visible
     return evaluate(expression);
   };
   const result = await waitForVerifiedSession(
-    session, 1000, "fixture-theme", "fixture-revision", 1,
+    session, 1000, "fixture-theme", "fixture-revision", 1, false, true,
   );
   assert.equal(result.pass, true);
   assert.equal(result.checks.documentVisible, true);

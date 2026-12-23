@@ -20,7 +20,7 @@ assert.doesNotMatch(selectorFor("shell-main"), /_[A-Za-z]+_[a-z0-9]{4,}/);
 assert.doesNotMatch(selectorFor("header-tint"), /_[A-Za-z]+_[a-z0-9]{4,}/);
 assert.equal(
   selectorFor("main-content-top-fade"),
-  ':is(.app-shell-main-content-top-fade, [class*="_MainContentTopFade_"], [class^="MainContentTopFade-"], [class*=" MainContentTopFade-"], [data-app-shell-main-content-top-fade]:empty, div[aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="top-0"][class*="bg-[image:var(--app-shell-content-fade,"]:empty)',
+  ':is(.app-shell-main-content-top-fade, [class*="_MainContentTopFade_"], [class^="MainContentTopFade-"], [class*=" MainContentTopFade-"], [data-app-shell-main-content-top-fade]:empty, div[aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="top-0"]:empty)',
 );
 assert.equal(
   selectorFor("message"),
@@ -54,8 +54,9 @@ assert.equal(brokenHome.exitCode, 1);
 const settings = resultFor("settings", ["settings-panel"]);
 assert.equal(settings.pass, true);
 assert.equal(settings.tiers.L1.length, 0, "Settings must not inherit home/all L1 requirements");
-assert.deepEqual(settings.tiers.L2.map(({ key }) => key), ["settings-panel", "appearance-radio"]);
+assert.deepEqual(settings.tiers.L2.map(({ key }) => key), ["settings-panel", "settings-content", "appearance-radio"]);
 assert.equal(settings.tiers.L2.find(({ key }) => key === "settings-panel").status, "ok");
+assert.equal(settings.tiers.L2.find(({ key }) => key === "settings-content").status, "miss");
 assert.equal(settings.tiers.L2.find(({ key }) => key === "appearance-radio").status, "miss");
 
 assert.equal(selectorMatchesScope("home+thread", { baseState: "thread", overlay: false }), true);

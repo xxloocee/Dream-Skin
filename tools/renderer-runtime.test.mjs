@@ -451,7 +451,7 @@ export async function runRendererRuntimeTest(assetRoot) {
   const noInlineColor = "svg:not\\(\\[style\\^=[\"']color:[\"']\\]\\):not\\(\\[style\\*=[\"'];color:[\"']\\]\\):not\\(\\[style\\*=[\"']; color:[\"']\\]\\)";
   assert.match(
     css,
-    new RegExp(`${sidebar} ${noInlineColor}\\s*\\{\\s*color:\\s*rgb\\(var\\(--ds-muted-rgb\\) / \\.96\\) !important;`),
+    new RegExp(`${sidebar} ${noInlineColor}\\s*\\{\\s*color:\\s*var\\(--ds-readable-muted\\) !important;`),
     "Sidebar base icon tint must exempt only an inline color declaration.",
   );
   assert.match(
@@ -466,7 +466,7 @@ export async function runRendererRuntimeTest(assetRoot) {
   );
   assert.doesNotMatch(
     css,
-    /(?:__DREAM_SELECTOR_LEFT_PANEL__|aside\.app-shell-left-panel) svg\s*\{\s*color:\s*rgb\(var\(--ds-muted-rgb\) \/ \.96\) !important;/,
+    /(?:__DREAM_SELECTOR_LEFT_PANEL__|aside\.app-shell-left-panel) svg\s*\{\s*color:\s*[^;}]+!important;/,
     "Sidebar base tint must not override every SVG.",
   );
   assert.doesNotMatch(
@@ -485,7 +485,7 @@ export async function runRendererRuntimeTest(assetRoot) {
   assert.match(css, /main:is\(\.main-surface, \[data-app-shell-main-surface\], \[class\*=\"_MainContentSurface_\"\]\):has\(\[role="main"\]\)/);
   assert.match(css, /main:is\(\.main-surface, \[data-app-shell-main-surface\], \[class\*=\"_MainContentSurface_\"\]\):not\(:has\(\[role="main"\]\)\)/);
   assert.match(css, /header:is\(\.app-header-tint, \[data-app-shell-header-edge-scroll\], \[class\*=\"_Header_\"\]\)/);
-  assert.match(css, /:is\(\.app-shell-main-content-top-fade, \[class\*=\"_MainContentTopFade_\"\], \[class\^=\"MainContentTopFade-\"\], \[class\*=\" MainContentTopFade-\"\], \[data-app-shell-main-content-top-fade\]:empty, div\[aria-hidden="true"\]\[class~="pointer-events-none"\]\[class~="absolute"\]\[class~="inset-x-0"\]\[class~="top-0"\]\[class\*="bg-\[image:var\(--app-shell-content-fade,"\]:empty\)/);
+  assert.ok(css.includes(':is(.app-shell-main-content-top-fade, [class*="_MainContentTopFade_"], [class^="MainContentTopFade-"], [class*=" MainContentTopFade-"], [data-app-shell-main-content-top-fade]:empty, div[aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="top-0"]:empty)'));
   assert.doesNotMatch(
     css,
     /[^{}]*main-content-top-fade[^{}]*\{[^}]*display:\s*none/,
@@ -911,10 +911,17 @@ export async function runRendererRuntimeTest(assetRoot) {
     styles: [...fileVideo.rootStyle.values], attributes: [...fileVideo.attrs],
     calls: fileVideo.videoCalls, revoked: [...fileVideo.revoked], metrics: { ...fileVideoState.metrics },
   });
-  const unboundOpacitySnapshot = opacitySnapshot();
-  assert.equal(fileVideoState.updateVideoOpacity(opacityRequest), false,
-    "Opacity updates must not bind or start a video whose media file is still missing.");
-  assert.deepEqual(opacitySnapshot(), unboundOpacitySnapshot);
+  const mediaSnapshot = () => {
+    const { currentTime, src, artUrl, paused, calls, revoked } = opacitySnapshot();
+    return { currentTime, src, artUrl, paused, calls, revoked };
+  };
+  const unbound = mediaSnapshot();
+  const pendingRequest = { ...opacityRequest, revision: "3".repeat(20), bubbleOpacity: 0.25, surfaceOpacity: 0.55 };
+  assert.equal(fileVideoState.updateVideoOpacity(pendingRequest).applied, true);
+  assert.equal(fileVideoState.revision, pendingRequest.revision);
+  assert.equal(fileVideo.rootStyle.getPropertyValue("--ds-bubble-opacity"), "0.25");
+  assert.equal(fileVideo.rootStyle.getPropertyValue("--ds-surface-opacity"), "0.55");
+  assert.deepEqual(mediaSnapshot(), unbound, "Opacity updates must not bind or start a missing video.");
   fileInput.files = [{ name: "background.mp4", size: 20 * 1024 * 1024, type: "video/mp4" }];
   assert.equal(fileVideoState.bindMediaFile(), true);
   assert.equal(fileVideoState.artUrl, "blob:fixture-1");

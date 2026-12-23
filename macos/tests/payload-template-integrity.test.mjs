@@ -186,7 +186,7 @@ test("payload injects only the compiled Safe CSS cascade, on both clients", asyn
   const loaded = await loadPayload(directory, path.join(directory, "media-cache"));
   const captured = readPayloadArguments(loaded.payload);
   assert.equal(loaded.safeCssStatus, "validated");
-  assert.match(captured.cssText, /@layer dreamskin-accessibility, dreamskin-community;/);
+  assert.match(captured.cssText, /@layer dreamskin-accessibility, dreamskin-community, dreamskin-surfaces;/);
   assert.match(captured.cssText, /@layer dreamskin-community\s*\{/);
   for (const declaration of [
     "background-color: #123456 !important;",
